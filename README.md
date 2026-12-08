@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in works (`AuthController`); sessions, scenarios and the socket are still to come, and there are no tests yet.
+**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in and sessions with a fake sandbox work; scenarios, the event log and the socket are still to come, and there are no tests yet.
 
 ---
 
@@ -63,6 +63,17 @@ For Milestone 1 the display name is the account. `POST /api/auth/login` takes `L
 The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
 
 Anyone who types a name gets that account. That's an accepted risk while the stack is reachable only over Tailscale (ARCHITECTURE §10).
+
+### Sessions
+
+Every `/api/sessions` route needs a signed-in user and only sees that user's sessions; anyone else's session answers 404.
+
+- `POST /api/sessions` with no body, `{}` or no `scenario_id` starts a blank cluster and returns 201 with `Session`. A `scenario_id` answers 404 for now, because there are no scenarios yet.
+- A user has at most one active session (`queued`, `starting`, `live` or `reconnecting`), enforced by a partial unique index, so even simultaneous starts get one session. Another start returns 409 with `Error{CONFLICT}`.
+- `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
+- `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
+
+`ISandboxProvisioner` gets the sandbox. With `Sandbox__Mode=Fake`, `FakeProvisioner` marks a new session `starting` at once and `live` about two seconds later, and at startup it finishes sessions a restart left half-started. `Real` mode, through RabbitMQ to `envmgr`, comes in Milestone 2.
 
 ## WebSocket
 
@@ -129,7 +140,8 @@ Postgres via EF Core + Npgsql:
 
 ```
 users           (id, display_name, auth_provider, auth_subject, created_at)   UNIQUE (auth_provider, auth_subject)
-sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, tokens_used, created_at, ended_at?)
+sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, tokens_used, created_at, started_at?, ended_at?)
+                UNIQUE (user_id) WHERE status IN ('queued', 'starting', 'live', 'reconnecting')
 session_events  (session_id, seq, at, kind, payload bytea)   PK (session_id, seq), append-only
 scenario_progress (user_id, scenario_id, step_id, status, helper_demonstrated, updated_at)   PK (user_id, scenario_id, step_id)
 data_protection_keys (id, friendly_name, xml)   ASP.NET Core Data Protection keys for the sign-in cookie
@@ -177,7 +189,7 @@ Env vars only:
 |---|---|
 | `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
-| `Sandbox__Mode` | `Real` or `Fake` |
+| `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |
 | `Agent__TokenBudget` | Per-session token cap |
 | `Agent__MaxConcurrentTurns` | Global limit on concurrent helper turns |

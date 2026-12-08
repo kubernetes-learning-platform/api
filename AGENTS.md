@@ -15,7 +15,7 @@ The ASP.NET Core backend (.NET 10) of kubernetes-learning-platform, a live Kuber
 Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the WebSocket endpoint `/ws/sessions/{id}` with binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`. Postgres through EF Core and Npgsql. RabbitMQ only for sandbox start and teardown.
 
 - **Owners:** Person 2 and Person 3, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
-- **Status:** in progress. Setup (api#6) and name-only sign-in (api#7) are in; sessions, scenarios and the socket are not. There are no tests yet.
+- **Status:** in progress. Setup (api#6), name-only sign-in (api#7) and sessions with `FakeProvisioner` (api#8) are in; scenarios, the event log and the socket are not. There are no tests yet.
 - **Design:** `README.md` here, and ARCHITECTURE §4.1 and §6 in the `docs` repo. Where they disagree, the `docs` repo wins.
 
 ## Layout
@@ -66,6 +66,7 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Async.** No sync-over-async, `CancellationToken`s passed through, no unbounded per-connection buffers, WebSocket close handled.
 - **Schema changes** come with an EF Core migration. `ConnectionStrings__Db` is required at startup, and in Development pending migrations run at startup. `dotnet ef` starts the app, so it needs the variable set too. Migrations go in `Persistence/Migrations/`, which a nested `.editorconfig` marks as generated code; don't hand-edit them. Map tables and columns to snake_case in `AppDbContext`.
 - **Sign-in.** Controllers get the account from the cookie (`ClaimTypes.NameIdentifier` is the user id) and mark protected endpoints `[Authorize]`, which answers 401 with an `Error` body. New sign-in mechanisms implement `IAuthProvider` with their own `auth_provider` value.
+- **Sessions.** Every session query filters by the signed-in user, and someone else's session answers 404, not 403. The one-active-session rule lives in the partial unique index `ux_sessions_one_active_per_user`, not in a check before the insert, so simultaneous starts stay safe. State changes use a conditional update (`WHERE status = <expected>`), so a session ended meanwhile stays ended. Sandboxes come only through `ISandboxProvisioner`.
 - **REST bodies and errors.** Controllers take and return `rest.proto` messages; `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter` in `Formatting/` handle the proto3 JSON. A failed request returns `Error` as its body: return `ApiErrors.Result(...)` from a controller, never `ProblemDetails`. Model-binding failures, empty error responses and unhandled exceptions become `Error` on their own. `/healthz` includes a database check.
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
 
