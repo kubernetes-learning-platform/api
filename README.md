@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** setup. api connects to Postgres through EF Core and reads and writes proto3 JSON, but has no controllers yet; there are no tests yet.
+**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in works (`AuthController`); sessions, scenarios and the socket are still to come, and there are no tests yet.
 
 ---
 
@@ -51,6 +51,18 @@ Storing each message before sending it supports two features. A reconnecting bro
 | `EventsController` | `GET /api/sessions/{id}/events?afterSeq=&limit=` | Event log pages for the timeline and replay, as protobuf `EventBatch`. |
 
 Request and response bodies are Protobuf messages from [`contracts`](https://github.com/kubernetes-learning-platform/contracts) (`rest.proto`), serialized as proto3 JSON by `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter`. Unknown fields in a request are ignored. A failed request returns `Error` from `common.proto` as its body, whether a controller, model binding, routing or an unhandled exception produced it; controllers build one with `ApiErrors.Result`. Health check: `/healthz`, which also checks the database and returns 503 while Postgres is unreachable.
+
+### Sign-in
+
+For Milestone 1 the display name is the account. `POST /api/auth/login` takes `LoginRequest{display_name}`, finds or creates the account and returns `User`:
+
+- The name is trimmed and must be 1–40 characters with no control characters; otherwise the response is 400 with `Error{INVALID_ARGUMENT}`.
+- Names match without case, so "Alice", "alice " and "ALICE" are one account. The account keeps the spelling of its first sign-in.
+- Find or create is one upsert, so two tabs signing in at once get the same account.
+
+The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
+
+Anyone who types a name gets that account. That's an accepted risk while the stack is reachable only over Tailscale (ARCHITECTURE §10).
 
 ## WebSocket
 
@@ -116,11 +128,14 @@ The first scenario lives in `scenarios/`. It moves to a `scenarios` repo once th
 Postgres via EF Core + Npgsql:
 
 ```
-users           (id, display_name, auth_subject, created_at)
+users           (id, display_name, auth_provider, auth_subject, created_at)   UNIQUE (auth_provider, auth_subject)
 sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, tokens_used, created_at, ended_at?)
 session_events  (session_id, seq, at, kind, payload bytea)   PK (session_id, seq), append-only
 scenario_progress (user_id, scenario_id, step_id, status, helper_demonstrated, updated_at)   PK (user_id, scenario_id, step_id)
+data_protection_keys (id, friendly_name, xml)   ASP.NET Core Data Protection keys for the sign-in cookie
 ```
+
+Migrations live in `Persistence/Migrations/`, which a nested `.editorconfig` marks as generated code, so EF's output passes the analyzers unchanged. Add one with `dotnet ef migrations add <Name> --project src/KubernetesLearning.Api --output-dir Persistence/Migrations`, with `ConnectionStrings__Db` set.
 
 `payload` is the serialized `ServerMessage`, so replay shows exactly what the browser saw live.
 
