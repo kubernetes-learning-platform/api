@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** scaffolded. The three projects are empty apart from `/healthz`, and build in CI; there are no tests yet.
+**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** setup. api connects to Postgres through EF Core and reads and writes proto3 JSON, but has no controllers yet; there are no tests yet.
 
 ---
 
@@ -50,7 +50,7 @@ Storing each message before sending it supports two features. A reconnecting bro
 | `ScenariosController` | `GET /api/scenarios` · `GET /api/scenarios/{id}` | The scenario catalog for the home screen, with this account's progress. Goals and hint counts are included. Hint text arrives over the socket, and the `helper` notes and `solution` are never sent. |
 | `EventsController` | `GET /api/sessions/{id}/events?afterSeq=&limit=` | Event log pages for the timeline and replay, as protobuf `EventBatch`. |
 
-Request and response bodies are Protobuf messages from [`contracts`](https://github.com/kubernetes-learning-platform/contracts) (`rest.proto`), serialized as proto3 JSON. Health check: `/healthz`.
+Request and response bodies are Protobuf messages from [`contracts`](https://github.com/kubernetes-learning-platform/contracts) (`rest.proto`), serialized as proto3 JSON by `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter`. Unknown fields in a request are ignored. A failed request returns `Error` from `common.proto` as its body, whether a controller, model binding, routing or an unhandled exception produced it; controllers build one with `ApiErrors.Result`. Health check: `/healthz`, which also checks the database and returns 503 while Postgres is unreachable.
 
 ## WebSocket
 
@@ -135,7 +135,8 @@ api/
 │   │   ├── Sessions/                # SessionService, LiveSession, IdleReaper
 │   │   ├── Provisioning/            # ISandboxProvisioner, RabbitMqProvisioner, fake
 │   │   ├── Auth/                    # IAuthProvider, NameOnlyAuthProvider
-│   │   └── Persistence/             # AppDbContext, EventStore, Entities/, Migrations/
+│   │   ├── Persistence/             # AppDbContext, EventStore, Entities/, Migrations/
+│   │   └── Formatting/              # proto3 JSON formatters, Error bodies
 │   ├── KubernetesLearning.Scenarios/ # Filip
 │   │   └── ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/    # Filip
@@ -159,7 +160,7 @@ Env vars only:
 
 | Variable | Purpose |
 |---|---|
-| `ConnectionStrings__Db` | Postgres connection string |
+| `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
 | `Sandbox__Mode` | `Real` or `Fake` |
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |

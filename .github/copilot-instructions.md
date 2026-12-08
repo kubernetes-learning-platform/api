@@ -19,6 +19,7 @@ This repo is the ASP.NET Core backend (.NET 10) of kubernetes-learning-platform,
 - **Async correctness.** No sync-over-async, `CancellationToken`s passed through, no unbounded per-connection buffers, WebSocket close handled.
 - **Sandbox link drops.** envmgr is a separate process on the same VM and can restart. A dropped `Connect` stream sets `SessionStatus{reconnecting}`, fails in-flight tool calls with a retryable error, and reconnects with backoff and jitter. The fresh snapshot after reattach replaces `TopologyCache`. Flag code that ends the session or hangs a tool call when the link drops.
 - **Schema changes** come with an EF Core migration.
+- **REST bodies and errors.** Request and response bodies are `rest.proto` messages, written as proto3 JSON by the formatters in `Formatting/`. A failed request returns `Error` as its body, built with `ApiErrors.Result`. Flag `ProblemDetails`, anonymous objects or hand-written DTOs as bodies.
 - Config is env vars only (`ConnectionStrings__Db`, `RabbitMq__Url`, `Sandbox__Mode`, `Sandbox__FakeScript`, `Llm__Provider`, `Llm__ApiKey`, `Agent__TokenBudget`, `Agent__MaxConcurrentTurns`, `Session__IdleMinutes`).
 
 ## Ownership

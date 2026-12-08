@@ -15,7 +15,7 @@ The ASP.NET Core backend (.NET 10) of kubernetes-learning-platform, a live Kuber
 Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the WebSocket endpoint `/ws/sessions/{id}` with binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`. Postgres through EF Core and Npgsql. RabbitMQ only for sandbox start and teardown.
 
 - **Owners:** Person 2 and Person 3, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
-- **Status:** scaffolded (api#1). The three projects are empty apart from `/healthz`, and build; there are no tests yet.
+- **Status:** setup (api#6). api connects to Postgres through an empty `AppDbContext` and reads and writes proto3 JSON, but has no controllers yet; there are no tests yet.
 - **Design:** `README.md` here, and ARCHITECTURE §4.1 and §6 in the `docs` repo. Where they disagree, the `docs` repo wins.
 
 ## Layout
@@ -23,7 +23,7 @@ Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the Web
 ```
 api/
 ├── src/
-│   ├── KubernetesLearning.Api/        # Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/
+│   ├── KubernetesLearning.Api/        # Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/, Formatting/
 │   ├── KubernetesLearning.Scenarios/  # ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/      # AgentRunner, Llm/, Tools/, Budget/, Prompts/
 ├── scenarios/                         # the first scenario, until the `scenarios` repo exists
@@ -64,7 +64,8 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Work queue.** Publish with confirms and return "try again" when the broker is unreachable. Handle redelivered results and dead letters. Only start and teardown use the queue.
 - **Sandbox link drops.** `envmgr` can restart. A dropped `Connect` stream sets `SessionStatus{reconnecting}`, fails in-flight tool calls with a retryable error, and redials with backoff and jitter. The fresh snapshot after reattach replaces `TopologyCache`.
 - **Async.** No sync-over-async, `CancellationToken`s passed through, no unbounded per-connection buffers, WebSocket close handled.
-- **Schema changes** come with an EF Core migration.
+- **Schema changes** come with an EF Core migration. `ConnectionStrings__Db` is required at startup, and in Development pending migrations run at startup. `dotnet ef` starts the app, so it needs the variable set too.
+- **REST bodies and errors.** Controllers take and return `rest.proto` messages; `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter` in `Formatting/` handle the proto3 JSON. A failed request returns `Error` as its body: return `ApiErrors.Result(...)` from a controller, never `ProblemDetails`. Model-binding failures, empty error responses and unhandled exceptions become `Error` on their own. `/healthz` includes a database check.
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
 
 ## Releases and dependencies
