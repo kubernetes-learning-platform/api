@@ -23,7 +23,7 @@ This repo is the ASP.NET Core backend (.NET 10) of kubernetes-learning-platform,
 - Config is env vars only (`ConnectionStrings__Db`, `RabbitMq__Url`, `Sandbox__Mode`, `Sandbox__FakeScript`, `Llm__Provider`, `Llm__ApiKey`, `Agent__TokenBudget`, `Agent__MaxConcurrentTurns`, `Session__IdleMinutes`).
 
 ## Ownership
-`src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` belong to Filip. Everything else is shared by Person 2 and Person 3, who split the work by feature.
+`src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` belong to Filip. Everything else is shared by Angela and Matea, who split the work by feature.
 
 ## Project-wide rules
 - PR titles are Conventional Commits (`feat: short description`), one line, at most 72 characters, no trailing period.

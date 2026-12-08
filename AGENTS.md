@@ -8,13 +8,13 @@ The ASP.NET Core backend (.NET 10) of kubernetes-learning-platform, a live Kuber
 
 | Project | What it is | Owner |
 |---|---|---|
-| `KubernetesLearning.Api` | Auth, sessions, the WebSocket gateway, persistence, the work queue | Person 2 and Person 3, by feature |
+| `KubernetesLearning.Api` | Auth, sessions, the WebSocket gateway, persistence, the work queue | Angela and Matea, by feature |
 | `KubernetesLearning.Scenarios` | Scenario catalog, runner and checks. No LLM dependency | Filip |
 | `KubernetesLearning.Agent` | The optional helper: LLM loop, typed tools, token budget | Filip |
 
 Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the WebSocket endpoint `/ws/sessions/{id}` with binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`. Postgres through EF Core and Npgsql. RabbitMQ only for sandbox start and teardown.
 
-- **Owners:** Person 2 and Person 3, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
+- **Owners:** Angela and Matea, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
 - **Status:** in progress. Setup (api#6), name-only sign-in (api#7) and sessions with `FakeProvisioner` (api#8) are in; scenarios, the event log and the socket are not. There are no tests yet.
 - **Design:** `README.md` here, and ARCHITECTURE §4.1 and §6 in the `docs` repo. Where they disagree, the `docs` repo wins.
 

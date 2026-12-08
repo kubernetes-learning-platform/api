@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Person 2 and Person 3, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in and sessions with a fake sandbox work; scenarios, the event log and the socket are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in and sessions with a fake sandbox work; scenarios, the event log and the socket are still to come, and there are no tests yet.
 
 ---
 
@@ -156,7 +156,7 @@ Migrations live in `Persistence/Migrations/`, which a nested `.editorconfig` mar
 ```
 api/
 ├── src/
-│   ├── KubernetesLearning.Api/      # Person 2 and Person 3
+│   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, EventFanout, TopologyCache
 │   │   ├── Sessions/                # SessionService, LiveSession, IdleReaper
@@ -223,7 +223,7 @@ No sandbox needed. `docker compose up -d --wait` in this repo starts Postgres an
 
 ## Ownership
 
-`src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` are Filip's; everything else is shared by Person 2 and Person 3, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and merging needs one approval from anyone other than the author.
+`src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and merging needs one approval from anyone other than the author.
 
 **Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Caddy, and is only reachable over Tailscale, which is why a light auth mechanism is enough. A merge to `main` publishes an image tagged with the commit SHA, and a manual deploy picks which one runs.
 
