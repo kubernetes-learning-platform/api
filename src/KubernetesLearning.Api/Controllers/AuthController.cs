@@ -54,7 +54,7 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken cancellationToken)
     {
-        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+        if (User.GetUserId() is not { } id
             || await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
         {
             // The cookie names an account that no longer exists.

@@ -25,8 +25,13 @@ public static class ApiErrors
                 options.OutputFormatters.Insert(0, new ProtoJsonOutputFormatter());
             })
             .ConfigureApiBehaviorOptions(options =>
+            {
                 options.InvalidModelStateResponseFactory = _ =>
-                    Result(StatusCodes.Status400BadRequest, ErrorCode.InvalidArgument, "The request body is invalid."));
+                    Result(StatusCodes.Status400BadRequest, ErrorCode.InvalidArgument, "The request body is invalid.");
+                // A bare NotFound() or Unauthorized() leaves the body empty, so UseErrorBodies writes Error
+                // instead of ProblemDetails.
+                options.SuppressMapClientErrors = true;
+            });
 
     /// <summary>
     /// Writes <see cref="Error"/> for unhandled exceptions and for error responses that have no body,

@@ -1,6 +1,8 @@
 using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence;
+using KubernetesLearning.Api.Provisioning;
+using KubernetesLearning.Api.Sessions;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -17,8 +19,19 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connect
 builder.Services.AddProtoJsonControllers();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db");
 
+var sandboxMode = builder.Configuration["Sandbox:Mode"];
+if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
+{
+    // Real mode, through RabbitMQ to envmgr, comes in Milestone 2.
+    throw new InvalidOperationException($"Sandbox__Mode must be Fake for now, not '{sandboxMode}'.");
+}
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IAuthProvider, NameOnlyAuthProvider>();
+builder.Services.AddSingleton<FakeProvisioner>();
+builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequiredService<FakeProvisioner>());
+builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
+builder.Services.AddScoped<SessionService>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

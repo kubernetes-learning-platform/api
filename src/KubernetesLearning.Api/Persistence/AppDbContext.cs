@@ -9,7 +9,12 @@ namespace KubernetesLearning.Api.Persistence;
 /// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
+    /// <summary>The name of the index that allows one active session per user.</summary>
+    public const string OneActiveSessionIndex = "ux_sessions_one_active_per_user";
+
     public DbSet<User> Users => Set<User>();
+
+    public DbSet<Session> Sessions => Set<Session>();
 
     /// <summary>The keys that encrypt the sign-in cookie, kept here so a restart doesn't sign everyone out.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -27,6 +32,32 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             user.HasIndex(u => new { u.AuthProvider, u.AuthSubject }).IsUnique();
         });
 
+        modelBuilder.Entity<Session>(session =>
+        {
+            session.ToTable("sessions");
+            session.Property(s => s.Id).HasColumnName("id");
+            session.Property(s => s.UserId).HasColumnName("user_id");
+            session.Property(s => s.SandboxId).HasColumnName("sandbox_id").HasMaxLength(128);
+            session.Property(s => s.SandboxHost).HasColumnName("sandbox_host").HasMaxLength(256);
+            session.Property(s => s.ScenarioId).HasColumnName("scenario_id").HasMaxLength(128);
+            session.Property(s => s.RepoUrl).HasColumnName("repo_url").HasMaxLength(2048);
+            session.Property(s => s.Status).HasColumnName("status").HasMaxLength(16)
+                .HasConversion(v => ToText(v), v => Enum.Parse<SessionState>(v, ignoreCase: true));
+            session.Property(s => s.EndReason).HasColumnName("end_reason").HasMaxLength(16)
+                .HasConversion(v => ToSnakeText(v!.Value), v => ParseEndReason(v));
+            session.Property(s => s.TokensUsed).HasColumnName("tokens_used");
+            session.Property(s => s.CreatedAt).HasColumnName("created_at");
+            session.Property(s => s.StartedAt).HasColumnName("started_at");
+            session.Property(s => s.EndedAt).HasColumnName("ended_at");
+
+            session.HasOne<User>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
+            session.HasIndex(s => new { s.UserId, s.CreatedAt });
+            session.HasIndex(s => s.UserId)
+                .HasDatabaseName(OneActiveSessionIndex)
+                .IsUnique()
+                .HasFilter("status IN ('queued', 'starting', 'live', 'reconnecting')");
+        });
+
         modelBuilder.Entity<DataProtectionKey>(key =>
         {
             key.ToTable("data_protection_keys");
@@ -35,4 +66,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             key.Property(k => k.Xml).HasColumnName("xml");
         });
     }
+
+    private static string ToText(SessionState state) => state.ToString().ToLowerInvariant();
+
+    private static string ToSnakeText(EndReason reason) => reason switch
+    {
+        EndReason.MaxLifetime => "max_lifetime",
+        EndReason.StartOver => "start_over",
+        _ => reason.ToString().ToLowerInvariant(),
+    };
+
+    private static EndReason ParseEndReason(string text) => Enum.Parse<EndReason>(text.Replace("_", "", StringComparison.Ordinal), ignoreCase: true);
 }

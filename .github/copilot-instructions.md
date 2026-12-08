@@ -5,7 +5,7 @@ This repo is the ASP.NET Core backend (.NET 10) of kubernetes-learning-platform,
 ## Shape
 - 4 controllers: `Auth`, `Sessions`, `Scenarios`, `Events`. Plus a WebSocket endpoint `/ws/sessions/{id}` that carries binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`.
 - Message types come from the `KubernetesLearning.Contracts` package. Never hand-write duplicate DTOs. The sandbox is reached only through `ISandboxSession` from `KubernetesLearning.SandboxClient`.
-- Postgres via EF Core + Npgsql. Tables `users`, `sessions`, `session_events`, `scenario_progress`, `data_protection_keys`. Sign-in is a cookie set by `AuthController` through `IAuthProvider`; protected endpoints use `[Authorize]`. Migrations in `Persistence/Migrations/` are generated: don't review their style. RabbitMQ only for sandbox start and teardown.
+- Postgres via EF Core + Npgsql. Tables `users`, `sessions`, `session_events`, `scenario_progress`, `data_protection_keys`. Sign-in is a cookie set by `AuthController` through `IAuthProvider`; protected endpoints use `[Authorize]`. Session queries always filter by the signed-in user (flag one that doesn't), and one active session per user is enforced by a partial unique index. Migrations in `Persistence/Migrations/` are generated: don't review their style. RabbitMQ only for sandbox start and teardown.
 
 ## When reviewing, focus on
 - **Persist, then broadcast.** Every `ServerMessage` gets the next per-session `seq` and is written to `session_events` **before** it's sent to any socket. Flag any send path that skips `EventStore`. `session_events` is append-only: no updates or deletes. Terminal output is batched before writing.
