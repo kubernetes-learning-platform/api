@@ -1,0 +1,36 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    labels:
+      - ci
+    groups:
+      actions:
+        patterns:
+          - "*"
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    labels:
+      - build
+    ignore:
+      - dependency-name: KubernetesLearning.*
+      - dependency-name: Microsoft.*
+        update-types:
+          - version-update:semver-major
+      - dependency-name: Npgsql*
+        update-types:
+          - version-update:semver-major
+    groups:
+      nuget:
+        patterns:
+          - "*"
