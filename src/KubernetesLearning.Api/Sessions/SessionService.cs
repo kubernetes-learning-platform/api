@@ -6,15 +6,8 @@ using Npgsql;
 
 namespace KubernetesLearning.Api.Sessions;
 
-/// <summary>
-/// Starts, finds and ends sessions. Every lookup is scoped to the signed-in user, so a session is only
-/// visible to its owner.
-/// </summary>
 public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisioner, TimeProvider time)
 {
-    /// <summary>
-    /// Starts a blank-cluster session, or returns null when the user already has an active one.
-    /// </summary>
     public async Task<Session?> StartAsync(Guid userId, CancellationToken cancellationToken)
     {
         var session = new Session
@@ -44,22 +37,16 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
         return session;
     }
 
-    /// <summary>The user's sessions, newest first.</summary>
     public Task<List<Session>> ListAsync(Guid userId, CancellationToken cancellationToken) =>
         db.Sessions.AsNoTracking()
             .Where(s => s.UserId == userId)
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync(cancellationToken);
 
-    /// <summary>One of the user's sessions, or null when it doesn't exist or belongs to someone else.</summary>
     public Task<Session?> FindAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken) =>
         db.Sessions.AsNoTracking()
             .SingleOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId, cancellationToken);
 
-    /// <summary>
-    /// Ends one of the user's sessions because the learner asked to. Ending a session that has already
-    /// ended changes nothing. Returns null when the session isn't the user's.
-    /// </summary>
     public async Task<Session?> EndAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();

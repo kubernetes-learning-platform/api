@@ -12,15 +12,12 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Controllers;
 
-/// <summary>
-/// Start, list, open and end the signed-in user's sessions. Someone else's session answers 404.
-/// </summary>
 [ApiController]
 [Authorize]
 [Route("api/sessions")]
 public sealed class SessionsController(SessionService sessions) : ControllerBase
 {
-    /// <summary>Starts a session. Without a scenario it's a blank cluster. 409 while another one is active.</summary>
+    [EndpointSummary("Starts a session, or answers 409 while another one is active.")]
     [HttpPost]
     public async Task<IActionResult> Start(
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateSessionRequest? request,
@@ -41,7 +38,7 @@ public sealed class SessionsController(SessionService sessions) : ControllerBase
         return CreatedAtAction(nameof(Get), new { id = session.Id }, ToMessage(session));
     }
 
-    /// <summary>This account's sessions, newest first.</summary>
+    [EndpointSummary("This account's sessions, newest first.")]
     [HttpGet]
     public async Task<ListSessionsResponse> List(CancellationToken cancellationToken)
     {
@@ -50,14 +47,14 @@ public sealed class SessionsController(SessionService sessions) : ControllerBase
         return response;
     }
 
-    /// <summary>One of this account's sessions.</summary>
+    [EndpointSummary("One of this account's sessions.")]
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken) =>
         await sessions.FindAsync(CurrentUserId, id, cancellationToken) is { } session
             ? Ok(ToMessage(session))
             : NotFound();
 
-    /// <summary>Ends one of this account's sessions. Ending an ended session changes nothing.</summary>
+    [EndpointSummary("Ends one of this account's sessions.")]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> End(Guid id, CancellationToken cancellationToken) =>
         await sessions.EndAsync(CurrentUserId, id, cancellationToken) is { } session

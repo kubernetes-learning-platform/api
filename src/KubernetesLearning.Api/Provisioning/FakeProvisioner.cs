@@ -4,18 +4,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KubernetesLearning.Api.Provisioning;
 
-/// <summary>
-/// <c>Sandbox__Mode=Fake</c>: no broker and no sandbox. A new session goes <c>starting</c> at once and
-/// <c>live</c> about two seconds later, so the UI shows both states. When the app starts, it finishes
-/// sessions a restart left half-started, so they don't block their user.
-/// </summary>
 public sealed partial class FakeProvisioner(
     IServiceScopeFactory scopes,
     TimeProvider time,
     IHostApplicationLifetime lifetime,
     ILogger<FakeProvisioner> logger) : ISandboxProvisioner, IHostedService
 {
-    /// <summary>How long a fake sandbox takes to start.</summary>
     public static readonly TimeSpan StartDelay = TimeSpan.FromSeconds(2);
 
     async Task IHostedService.StartAsync(CancellationToken cancellationToken)
