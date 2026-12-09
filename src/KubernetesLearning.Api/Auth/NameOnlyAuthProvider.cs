@@ -4,10 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KubernetesLearning.Api.Auth;
 
-/// <summary>
-/// Milestone 1 sign-in: the display name is the account. Names are trimmed and compared without case,
-/// so "Alice", "alice " and "ALICE" sign in to one account, which keeps the spelling of its first sign-in.
-/// </summary>
 public sealed class NameOnlyAuthProvider(AppDbContext db, TimeProvider time) : IAuthProvider
 {
     public const int MaxNameLength = 40;

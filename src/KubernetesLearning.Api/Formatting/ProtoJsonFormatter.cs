@@ -4,9 +4,6 @@ using Microsoft.AspNetCore.Mvc.Formatters;
 
 namespace KubernetesLearning.Api.Formatting;
 
-/// <summary>
-/// Reads controller request bodies that are Protobuf messages from proto3 JSON.
-/// </summary>
 public sealed class ProtoJsonInputFormatter : TextInputFormatter
 {
     public ProtoJsonInputFormatter()
@@ -34,9 +31,6 @@ public sealed class ProtoJsonInputFormatter : TextInputFormatter
     }
 }
 
-/// <summary>
-/// Writes controller results that are Protobuf messages as proto3 JSON.
-/// </summary>
 public sealed class ProtoJsonOutputFormatter : TextOutputFormatter
 {
     public ProtoJsonOutputFormatter()

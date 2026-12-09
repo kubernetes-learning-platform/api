@@ -12,14 +12,11 @@ using UserEntity = KubernetesLearning.Api.Persistence.Entities.User;
 
 namespace KubernetesLearning.Api.Controllers;
 
-/// <summary>
-/// Sign-in, sign-out and the signed-in account. The account is kept in an encrypted cookie.
-/// </summary>
 [ApiController]
 [Route("api/auth")]
 public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) : ControllerBase
 {
-    /// <summary>Signs in, finding or creating the account, and sets the cookie.</summary>
+    [EndpointSummary("Signs in, creating the account if needed.")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken cancellationToken)
     {
@@ -41,7 +38,7 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
         return Ok(ToMessage(user));
     }
 
-    /// <summary>Signs out by deleting the cookie. Signing out twice is fine.</summary>
+    [EndpointSummary("Signs out by deleting the cookie.")]
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {
@@ -49,8 +46,8 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
         return NoContent();
     }
 
-    /// <summary>The signed-in account, or 401.</summary>
     [Authorize]
+    [EndpointSummary("The signed-in account, or 401.")]
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken cancellationToken)
     {

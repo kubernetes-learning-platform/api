@@ -69,6 +69,8 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Sessions.** Every session query filters by the signed-in user, and someone else's session answers 404, not 403. The one-active-session rule lives in the partial unique index `ux_sessions_one_active_per_user`, not in a check before the insert, so simultaneous starts stay safe. State changes use a conditional update (`WHERE status = <expected>`), so a session ended meanwhile stays ended. Sandboxes come only through `ISandboxProvisioner`.
 - **REST bodies and errors.** Controllers take and return `rest.proto` messages; `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter` in `Formatting/` handle the proto3 JSON. A failed request returns `Error` as its body: return `ApiErrors.Result(...)` from a controller, never `ProblemDetails`. Model-binding failures, empty error responses and unhandled exceptions become `Error` on their own. `/healthz` includes a database check.
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
+- **Doc comments.** No XML doc comments (`///`) in hand-written code. Controller actions get a short `[EndpointSummary("...")]` instead. gRPC methods are documented by their `rpc` comments in `contracts`' `.proto` files, which the generated base classes carry, so their C# overrides get none. Generated code, such as the EF migrations, is left as generated.
+- **Field names.** Private fields are camelCase with no `_` prefix, from the shared `.editorconfig`. Use `this.` only where a parameter has the same name.
 
 ## Releases and dependencies
 

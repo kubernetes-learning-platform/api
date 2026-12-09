@@ -4,19 +4,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KubernetesLearning.Api.Persistence;
 
-/// <summary>
-/// The api's Postgres database. Tables are added with the features that need them.
-/// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
-    /// <summary>The name of the index that allows one active session per user.</summary>
     public const string OneActiveSessionIndex = "ux_sessions_one_active_per_user";
 
     public DbSet<User> Users => Set<User>();
 
     public DbSet<Session> Sessions => Set<Session>();
 
-    /// <summary>The keys that encrypt the sign-in cookie, kept here so a restart doesn't sign everyone out.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

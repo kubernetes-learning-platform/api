@@ -3,20 +3,11 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace KubernetesLearning.Api.Formatting;
 
-/// <summary>
-/// REST errors. Every failed request returns <see cref="Error"/> as its body, whether a controller,
-/// model binding, routing or an unhandled exception produced it.
-/// </summary>
 public static class ApiErrors
 {
-    /// <summary>A controller result with an <see cref="Error"/> body.</summary>
     public static ObjectResult Result(int statusCode, ErrorCode code, string message, bool retryable = false) =>
         new(new Error { Code = code, Message = message, Retryable = retryable }) { StatusCode = statusCode };
 
-    /// <summary>
-    /// Registers the controllers with proto3 JSON bodies, and turns invalid requests into
-    /// <see cref="ErrorCode.InvalidArgument"/>.
-    /// </summary>
     public static IMvcBuilder AddProtoJsonControllers(this IServiceCollection services) =>
         services
             .AddControllers(options =>
@@ -33,10 +24,6 @@ public static class ApiErrors
                 options.SuppressMapClientErrors = true;
             });
 
-    /// <summary>
-    /// Writes <see cref="Error"/> for unhandled exceptions and for error responses that have no body,
-    /// such as an unknown route or a refused sign-in.
-    /// </summary>
     public static WebApplication UseErrorBodies(this WebApplication app)
     {
         app.UseExceptionHandler(handler => handler.Run(context =>
