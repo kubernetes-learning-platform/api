@@ -6,7 +6,6 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
-      include: scope
     labels:
       - ci
     groups:
@@ -19,7 +18,6 @@ updates:
       interval: weekly
     commit-message:
       prefix: build
-      include: scope
     labels:
       - build
     ignore:
