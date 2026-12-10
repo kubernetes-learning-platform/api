@@ -61,7 +61,6 @@ public sealed class SessionsController(SessionService sessions) : ControllerBase
             ? Ok(ToMessage(session))
             : NotFound();
 
-    // [Authorize] guarantees a signed-in user, whose cookie carries the id.
     private Guid CurrentUserId => User.GetUserId() ?? throw new InvalidOperationException("The cookie has no user id.");
 
     private static Session ToMessage(SessionEntity session)

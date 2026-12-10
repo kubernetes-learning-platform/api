@@ -2,7 +2,9 @@ using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Provisioning;
+using KubernetesLearning.Api.Realtime;
 using KubernetesLearning.Api.Sessions;
+using KubernetesLearning.SandboxClient;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -22,7 +24,6 @@ builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db");
 var sandboxMode = builder.Configuration["Sandbox:Mode"];
 if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
 {
-    // Real mode, through RabbitMQ to envmgr, comes in Milestone 2.
     throw new InvalidOperationException($"Sandbox__Mode must be Fake for now, not '{sandboxMode}'.");
 }
 
@@ -32,6 +33,8 @@ builder.Services.AddSingleton<FakeProvisioner>();
 builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddSandboxClient(builder.Configuration);
+builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -40,13 +43,11 @@ builder.Services
         options.Cookie.Name = "kubelab_auth";
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
-        // Local dev runs on plain HTTP; everywhere else the cookie only travels over HTTPS.
         options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
             ? CookieSecurePolicy.SameAsRequest
             : CookieSecurePolicy.Always;
         options.ExpireTimeSpan = TimeSpan.FromDays(7);
         options.SlidingExpiration = true;
-        // An API answers 401 and 403 instead of redirecting to a login page.
         options.Events.OnRedirectToLogin = context =>
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -70,9 +71,15 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseErrorBodies();
+app.UseWebSockets(new WebSocketOptions
+{
+    KeepAliveInterval = TimeSpan.FromSeconds(20),
+    KeepAliveTimeout = TimeSpan.FromSeconds(20),
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapSessionSocket();
 app.MapHealthChecks("/healthz");
 
 await app.RunAsync();

@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in and sessions with a fake sandbox work; scenarios, the event log and the socket are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions and the session socket work on a fake sandbox; scenarios and the event log are still to come, and there are no tests yet.
 
 ---
 
@@ -87,6 +87,27 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 
 **The learner drives.** Terminal input and `ApplyManifest` are accepted by default and refused only while the helper is acting.
 
+### How the socket works today
+
+- **Upgrade.** `Origin`, when there is one, must be this host, or the upgrade gets 403. Browsers always send it, so another site's page can't use our cookie. Then the sign-in cookie must belong to the session's owner. Anyone else is accepted and closed at once with **1008**, because a browser can't read the status of a refused upgrade.
+- **First message.** Every socket starts with the session's current `SessionStatus`, with `seq` 0.
+- **`seq`.** Messages for the session get its next `seq`, from 1, and every open socket of the session gets the same messages in the same order. A message with `seq` 0 is for that socket only and isn't part of the sequence: the first status, and replies such as `Error`. Until the event log lands, `seq` restarts from 1 when api restarts.
+- **Going live.** A socket can connect while the session is starting. When it goes live, the sockets get `SessionStatus{LIVE}`, and `SessionRegistry` gives the session a `LiveSession` with a `FakeSandboxSession`. A session that is already live gets its `LiveSession` from its first socket.
+- **What streams.** `LiveSession` turns the sandbox's snapshots, diffs and cluster events into `TopologySnapshot`, `TopologyDiff` and `ClusterEvent` with actor `SYSTEM`, and link changes into `SessionStatus{RECONNECTING}` or `SessionStatus{LIVE}`. Until the event log can replay it, each new socket asks the sandbox for a fresh snapshot, which every socket of the session receives.
+- **From the browser.** Every `ClientMessage` gets `Error{UNAVAILABLE}` for now. A frame that isn't a `ClientMessage` gets `Error{INVALID_ARGUMENT}`.
+- **Ending.** `DELETE /api/sessions/{id}` stops the sandbox, sends `SessionStatus{ENDED}` with actor `LEARNER`, and closes every socket with **1000**. A socket opened on an ended session gets that status and 1000 straight away.
+
+| Close code | When |
+|---|---|
+| 1000 | The session ended, or the browser closed |
+| 1001 | api is shutting down |
+| 1003 | A text frame: frames are binary |
+| 1008 | Not signed in, or not the session's owner |
+| 1009 | A frame over 64 KiB |
+| 1013 | The browser fell 1,024 messages behind. Reconnect. |
+
+A ping every 20 seconds finds browsers that vanished without closing.
+
 ## Starting a sandbox
 
 Starts arrive in bursts and capacity is limited, so requests wait in a RabbitMQ work queue ([ADR 0002](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0002-learner-driven-scenarios-and-scale-target.md)). Only start and teardown use it; everything live streams directly.
@@ -158,8 +179,8 @@ api/
 ├── src/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
-│   │   ├── Realtime/                # SessionSocketEndpoint, EventFanout, TopologyCache
-│   │   ├── Sessions/                # SessionService, LiveSession, IdleReaper
+│   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
+│   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
 │   │   ├── Provisioning/            # ISandboxProvisioner, RabbitMqProvisioner, fake
 │   │   ├── Auth/                    # IAuthProvider, NameOnlyAuthProvider
 │   │   ├── Persistence/             # AppDbContext, EventStore, Entities/, Migrations/
@@ -190,6 +211,7 @@ Env vars only:
 | `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
 | `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
+| `Sandbox__FakeScript` | The scripted cluster `FakeSandboxSession` plays, `steady` by default. api won't start with a name SandboxClient doesn't know. |
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |
 | `Agent__TokenBudget` | Per-session token cap |
 | `Agent__MaxConcurrentTurns` | Global limit on concurrent helper turns |
@@ -197,7 +219,7 @@ Env vars only:
 
 ## Packages
 
-`KubernetesLearning.Contracts`, and later `KubernetesLearning.SandboxClient`, come from GitHub Packages, which needs a token even to read a public package. `nuget.config` maps `KubernetesLearning.*` to the organization's feed and reads the token from `GITHUB_PACKAGES_TOKEN`; everything else comes from nuget.org. Once, give the GitHub CLI the `read:packages` scope, then export the token before restoring:
+`KubernetesLearning.Contracts` and `KubernetesLearning.SandboxClient` come from GitHub Packages, which needs a token even to read a public package. `nuget.config` maps `KubernetesLearning.*` to the organization's feed and reads the token from `GITHUB_PACKAGES_TOKEN`; everything else comes from nuget.org. Once, give the GitHub CLI the `read:packages` scope, then export the token before restoring:
 
 ```bash
 gh auth refresh --hostname github.com --scopes read:packages

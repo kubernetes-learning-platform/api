@@ -30,7 +30,6 @@ public sealed class NameOnlyAuthProvider(AppDbContext db, TimeProvider time) : I
 
         var subject = displayName.ToUpperInvariant();
 
-        // One upsert, so two tabs signing in at once get the same account.
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO users (id, display_name, auth_provider, auth_subject, created_at)

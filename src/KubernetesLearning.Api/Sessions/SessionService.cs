@@ -6,7 +6,7 @@ using Npgsql;
 
 namespace KubernetesLearning.Api.Sessions;
 
-public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisioner, TimeProvider time)
+public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisioner, SessionRegistry registry, TimeProvider time)
 {
     public async Task<Session?> StartAsync(Guid userId, CancellationToken cancellationToken)
     {
@@ -64,6 +64,7 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
         if (ended > 0)
         {
             await provisioner.TeardownAsync(sessionId, cancellationToken);
+            await registry.SessionEndedAsync(sessionId, V1.SessionEndReason.Learner);
         }
 
         return await FindAsync(userId, sessionId, cancellationToken);

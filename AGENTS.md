@@ -15,7 +15,7 @@ The ASP.NET Core backend (.NET 10) of kubernetes-learning-platform, a live Kuber
 Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the WebSocket endpoint `/ws/sessions/{id}` with binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`. Postgres through EF Core and Npgsql. RabbitMQ only for sandbox start and teardown.
 
 - **Owners:** Angela and Matea, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
-- **Status:** in progress. Setup (api#6), name-only sign-in (api#7) and sessions with `FakeProvisioner` (api#8) are in; scenarios, the event log and the socket are not. There are no tests yet.
+- **Status:** in progress. Setup (api#6), name-only sign-in (api#7), sessions with `FakeProvisioner` (api#8) and the session socket on `FakeSandboxSession` (api#9) are in; scenarios and the event log are not. There are no tests yet.
 - **Design:** `README.md` here, and ARCHITECTURE §4.1 and §6 in the `docs` repo. Where they disagree, the `docs` repo wins.
 
 ## Layout
@@ -55,6 +55,9 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 ## Code rules
 
 - **Persist, then broadcast.** Every `ServerMessage` gets the next per-session `seq` and is written to `session_events` before it is sent. `session_events` is append-only. Terminal output is batched before writing.
+- **`seq` 0 is for one socket.** A socket's first `SessionStatus`, and replies to that socket such as `Error`, have `seq` 0: they aren't numbered, stored or sent to other sockets. Only the socket's send loop writes to it, and only its receive loop reads from it, which is all a WebSocket allows at once.
+- **One lock orders the sockets.** `EventFanout` numbers and queues each message under one lock, so every socket gets the session's messages in `seq` order.
+- **Live sessions are in memory.** `SessionRegistry` holds the `LiveSession` of every active session that has had a socket, so api runs as one instance. A session that ends while its `LiveSession` is opening is ended again, which closes what just opened.
 - **The learner drives.** Terminal input and `ApplyManifest` are accepted by default and refused only while the helper is acting. A helper turn only starts from a learner's message or answer.
 - **Scenarios need no LLM.** `KubernetesLearning.Scenarios` never depends on the Agent or an LLM. Checks, hints and reset work with the helper off.
 - **The helper can't fake state.** The browser's topology comes only from the sandbox's snapshot and diff stream. The helper emits `ViewIntent`s, never topology.
@@ -65,11 +68,11 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Sandbox link drops.** `envmgr` can restart. A dropped `Connect` stream sets `SessionStatus{reconnecting}`, fails in-flight tool calls with a retryable error, and redials with backoff and jitter. The fresh snapshot after reattach replaces `TopologyCache`.
 - **Async.** No sync-over-async, `CancellationToken`s passed through, no unbounded per-connection buffers, WebSocket close handled.
 - **Schema changes** come with an EF Core migration. `ConnectionStrings__Db` is required at startup, and in Development pending migrations run at startup. `dotnet ef` starts the app, so it needs the variable set too. Migrations go in `Persistence/Migrations/`, which a nested `.editorconfig` marks as generated code; don't hand-edit them. Map tables and columns to snake_case in `AppDbContext`.
-- **Sign-in.** Controllers get the account from the cookie (`ClaimTypes.NameIdentifier` is the user id) and mark protected endpoints `[Authorize]`, which answers 401 with an `Error` body. New sign-in mechanisms implement `IAuthProvider` with their own `auth_provider` value.
+- **Sign-in.** Controllers get the account from the cookie (`ClaimTypes.NameIdentifier` is the user id) and mark protected endpoints `[Authorize]`, which answers 401 with an `Error` body. A cookie whose account no longer exists is signed out and answers 401. New sign-in mechanisms implement `IAuthProvider` with their own `auth_provider` value.
 - **Sessions.** Every session query filters by the signed-in user, and someone else's session answers 404, not 403. The one-active-session rule lives in the partial unique index `ux_sessions_one_active_per_user`, not in a check before the insert, so simultaneous starts stay safe. State changes use a conditional update (`WHERE status = <expected>`), so a session ended meanwhile stays ended. Sandboxes come only through `ISandboxProvisioner`.
 - **REST bodies and errors.** Controllers take and return `rest.proto` messages; `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter` in `Formatting/` handle the proto3 JSON. A failed request returns `Error` as its body: return `ApiErrors.Result(...)` from a controller, never `ProblemDetails`. Model-binding failures, empty error responses and unhandled exceptions become `Error` on their own. `/healthz` includes a database check.
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
-- **Doc comments.** No XML doc comments (`///`) in hand-written code. Controller actions get a short `[EndpointSummary("...")]` instead. gRPC methods are documented by their `rpc` comments in `contracts`' `.proto` files, which the generated base classes carry, so their C# overrides get none. Generated code, such as the EF migrations, is left as generated.
+- **No comments in code.** Hand-written C# has no comments, `///` doc comments included. Anything a reader needs that the names can't say, such as why a check exists, goes in this file instead, or in `README.md` when it describes behavior. Controller actions get a short `[EndpointSummary("...")]`. gRPC methods are documented by their `rpc` comments in `contracts`' `.proto` files, which the generated base classes carry. Generated code, such as the EF migrations, is left as generated.
 - **Field names.** Private fields are camelCase with no `_` prefix, from the shared `.editorconfig`. Use `this.` only where a parameter has the same name.
 
 ## Releases and dependencies
@@ -95,4 +98,4 @@ When a change touches this repo's design, layout, commands or conventions, updat
 
 ## Writing style
 
-Plain, professional wording in docs and comments. No emoji, no marketing tone. Files are UTF-8 with LF line endings, following `.editorconfig`.
+Plain, professional wording in docs. No emoji, no marketing tone. Files are UTF-8 with LF line endings, following `.editorconfig`.
