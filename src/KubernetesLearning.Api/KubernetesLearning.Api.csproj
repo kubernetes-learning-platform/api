@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="KubernetesLearning.Contracts" />
+    <PackageReference Include="KubernetesLearning.SandboxClient" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />

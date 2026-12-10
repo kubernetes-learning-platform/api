@@ -1,11 +1,13 @@
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
+using KubernetesLearning.Api.Sessions;
 using Microsoft.EntityFrameworkCore;
 
 namespace KubernetesLearning.Api.Provisioning;
 
 public sealed partial class FakeProvisioner(
     IServiceScopeFactory scopes,
+    SessionRegistry registry,
     TimeProvider time,
     IHostApplicationLifetime lifetime,
     ILogger<FakeProvisioner> logger) : ISandboxProvisioner, IHostedService
@@ -35,7 +37,11 @@ public sealed partial class FakeProvisioner(
         try
         {
             await Task.Delay(StartDelay, time, stopping);
-            await MoveAsync(sessionId, SessionState.Starting, SessionState.Live, stopping);
+            var (moved, at) = await MoveAsync(sessionId, SessionState.Starting, SessionState.Live, stopping);
+            if (moved > 0)
+            {
+                await registry.SessionWentLiveAsync(sessionId, at, stopping);
+            }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -49,7 +55,8 @@ public sealed partial class FakeProvisioner(
 
     // Only moves sessions still in the expected state, so a session ended meanwhile stays ended.
     // A null sessionId moves every session in that state.
-    private async Task MoveAsync(Guid? sessionId, SessionState from, SessionState to, CancellationToken cancellationToken)
+    private async Task<(int Moved, DateTimeOffset At)> MoveAsync(
+        Guid? sessionId, SessionState from, SessionState to, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -60,12 +67,13 @@ public sealed partial class FakeProvisioner(
             sessions = sessions.Where(s => s.Id == id);
         }
 
-        await sessions
+        var moved = await sessions
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(s => s.Status, to)
                     .SetProperty(s => s.StartedAt, s => to == SessionState.Live ? now : s.StartedAt),
                 cancellationToken);
+        return (moved, now);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Fake sandbox for session {SessionId} failed to go live")]

@@ -2,7 +2,9 @@ using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Provisioning;
+using KubernetesLearning.Api.Realtime;
 using KubernetesLearning.Api.Sessions;
+using KubernetesLearning.SandboxClient;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -32,6 +34,8 @@ builder.Services.AddSingleton<FakeProvisioner>();
 builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddSandboxClient(builder.Configuration);
+builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -70,9 +74,16 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseErrorBodies();
+app.UseWebSockets(new WebSocketOptions
+{
+    // Pings find a browser that vanished without closing, so its socket doesn't hold a LiveSession's queue.
+    KeepAliveInterval = TimeSpan.FromSeconds(20),
+    KeepAliveTimeout = TimeSpan.FromSeconds(20),
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapSessionSocket();
 app.MapHealthChecks("/healthz");
 
 await app.RunAsync();
