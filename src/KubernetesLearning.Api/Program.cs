@@ -34,6 +34,7 @@ builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequi
 builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddSandboxClient(builder.Configuration);
+builder.Services.AddSingleton<EventStore>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services

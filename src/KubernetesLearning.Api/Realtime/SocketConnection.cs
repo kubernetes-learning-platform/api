@@ -111,11 +111,21 @@ public sealed partial class SocketConnection : IDisposable
                 Actor = Actor.System,
                 SessionStatus = subscription.Status,
             }.ToByteArray(), cancellationToken);
-            await session.SocketJoinedAsync(cancellationToken);
 
+            var startAfter = subscription.SnapshotSeq is { } snapshotSeq ? snapshotSeq - 1 : 0;
+            await ReplayAsync(startAfter, subscription.LastSeq, reading.Token, cancellationToken);
             var sent = subscription.LastSeq;
+
             await foreach (var frame in queue.Reader.ReadAllAsync(reading.Token))
             {
+                if (frame.ResyncAfter is { } afterSeq)
+                {
+                    var lastSeq = await session.Events.LastSeqAsync(reading.Token);
+                    await ReplayAsync(afterSeq, lastSeq, reading.Token, cancellationToken);
+                    sent = lastSeq;
+                    continue;
+                }
+
                 if (frame.Seq != 0 && frame.Seq <= sent)
                 {
                     continue;
@@ -134,6 +144,22 @@ public sealed partial class SocketConnection : IDisposable
         }
 
         await CloseOutputAsync();
+    }
+
+    private async Task ReplayAsync(ulong afterSeq, ulong upToSeq, CancellationToken stop, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var payload in session.Events.Store.ReadAsync(session.Id, afterSeq, upToSeq, stop))
+            {
+                await SendAsync(payload, cancellationToken);
+            }
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or WebSocketException))
+        {
+            LogReplayFailed(logger, session.Id, exception);
+            CloseNow(WebSocketCloseStatus.InternalServerError, "The event log can't be read. Reconnect.");
+        }
     }
 
     private async Task<Subscription?> SubscribeAsync(CancellationToken cancellationToken)
@@ -205,7 +231,16 @@ public sealed partial class SocketConnection : IDisposable
         }
     }
 
-    private void Handle(ClientMessage message) => Reply(ErrorCode.Unavailable, "Not available yet.");
+    private void Handle(ClientMessage message)
+    {
+        if (message.BodyCase == ClientMessage.BodyOneofCase.Resync)
+        {
+            Enqueue(new OutgoingFrame(0, ReadOnlyMemory<byte>.Empty, message.Resync.AfterSeq));
+            return;
+        }
+
+        Reply(ErrorCode.Unavailable, "Not available yet.");
+    }
 
     private void Reply(ErrorCode code, string text) =>
         Enqueue(new OutgoingFrame(0, new ServerMessage
@@ -245,4 +280,7 @@ public sealed partial class SocketConnection : IDisposable
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Socket on session {SessionId} failed while receiving")]
     private static partial void LogReceiveFailed(ILogger logger, Guid sessionId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Couldn't replay the event log of session {SessionId}")]
+    private static partial void LogReplayFailed(ILogger logger, Guid sessionId, Exception exception);
 }

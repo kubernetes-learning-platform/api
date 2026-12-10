@@ -12,6 +12,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Session> Sessions => Set<Session>();
 
+    public DbSet<SessionEvent> SessionEvents => Set<SessionEvent>();
+
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -51,6 +53,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasDatabaseName(OneActiveSessionIndex)
                 .IsUnique()
                 .HasFilter("status IN ('queued', 'starting', 'live', 'reconnecting')");
+        });
+
+        modelBuilder.Entity<SessionEvent>(sessionEvent =>
+        {
+            sessionEvent.ToTable("session_events");
+            sessionEvent.HasKey(e => new { e.SessionId, e.Seq });
+            sessionEvent.Property(e => e.SessionId).HasColumnName("session_id");
+            sessionEvent.Property(e => e.Seq).HasColumnName("seq").ValueGeneratedNever();
+            sessionEvent.Property(e => e.At).HasColumnName("at");
+            sessionEvent.Property(e => e.Kind).HasColumnName("kind").HasMaxLength(32);
+            sessionEvent.Property(e => e.Payload).HasColumnName("payload");
+            sessionEvent.HasOne<Session>().WithMany().HasForeignKey(e => e.SessionId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<DataProtectionKey>(key =>
