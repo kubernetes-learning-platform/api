@@ -4,7 +4,6 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Sessions;
 
-// The LiveSession of every active session that has had a socket since api started. One api instance holds them all.
 public sealed class SessionRegistry(
     ISandboxSessionFactory sandboxes,
     TimeProvider time,
@@ -14,7 +13,6 @@ public sealed class SessionRegistry(
     private readonly Dictionary<Guid, Task<LiveSession>> sessions = [];
     private bool disposed;
 
-    // Returns the session's LiveSession, opening it, and its sandbox if the session is live, for the first socket.
     public async Task<LiveSession> GetOrOpenAsync(SessionEntity session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -53,7 +51,6 @@ public sealed class SessionRegistry(
         }
     }
 
-    // A session with open sockets went live: they get the news, and the sandbox opens.
     public async Task SessionWentLiveAsync(Guid sessionId, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
         if (await FindAsync(sessionId) is { } live)
@@ -62,7 +59,6 @@ public sealed class SessionRegistry(
         }
     }
 
-    // A session ended: its sockets get the news and close, and its sandbox stops.
     public async Task SessionEndedAsync(Guid sessionId, SessionEndReason reason)
     {
         Task<LiveSession>? opening;
@@ -122,7 +118,6 @@ public sealed class SessionRegistry(
         return await CompletedAsync(opening);
     }
 
-    // A LiveSession that failed to open has already been logged by its first socket.
     private static async Task<LiveSession?> CompletedAsync(Task<LiveSession> opening)
     {
         try

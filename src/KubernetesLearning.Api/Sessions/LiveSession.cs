@@ -8,7 +8,6 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Sessions;
 
-// The running side of one session that has had a socket: its open sockets, and its sandbox once it's live.
 public sealed partial class LiveSession : IAsyncDisposable
 {
     private readonly ISandboxSessionFactory sandboxes;
@@ -28,7 +27,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         Events = events;
         this.sandboxes = sandboxes;
         this.logger = logger;
-        // A fake sandbox has no ID of its own until Milestone 2's provisioner stores one.
         sandboxId = session.SandboxId ?? $"fake-{session.Id:N}";
         sandboxHost = session.SandboxHost;
         startedAt = session.StartedAt;
@@ -59,7 +57,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         return live;
     }
 
-    // The provisioner moved the session to live: tell the sockets, then open the sandbox.
     public async Task GoLiveAsync(DateTimeOffset at, CancellationToken cancellationToken)
     {
         await lifecycle.WaitAsync(cancellationToken);
@@ -80,8 +77,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    // Until the event log can replay the latest snapshot, a new socket gets a fresh one from the sandbox.
-    // Every socket receives it, which is harmless: a snapshot replaces the whole graph.
     public async Task SocketJoinedAsync(CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref sandbox) is { } current)
@@ -90,7 +85,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    // Stops the sandbox, tells the sockets the session ended, and closes them.
     public async Task EndAsync(SessionEndReason reason)
     {
         await lifecycle.WaitAsync(CancellationToken.None);
@@ -161,7 +155,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         Volatile.Write(ref sandbox, null);
     }
 
-    // Turns the sandbox's state stream into session messages.
     private async Task PumpAsync(ISandboxSession source, CancellationToken cancellationToken)
     {
         await Task.Yield();
@@ -186,7 +179,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // The session is stopping.
         }
         catch (Exception exception)
         {
@@ -209,7 +201,6 @@ public sealed partial class LiveSession : IAsyncDisposable
                 message.ClusterEvent = frame.ClusterEvent;
                 return message;
             default:
-                // Nothing the lab shows yet.
                 return null;
         }
     }
@@ -237,7 +228,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // The session is stopping.
         }
         catch (Exception exception)
         {

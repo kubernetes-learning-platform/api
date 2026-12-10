@@ -10,7 +10,6 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Realtime;
 
-// GET /ws/sessions/{id}: the live session's messages as binary ServerMessage frames, for the session's owner only.
 public static class SessionSocketEndpoint
 {
     private static readonly TimeSpan closeTimeout = TimeSpan.FromSeconds(5);
@@ -33,7 +32,6 @@ public static class SessionSocketEndpoint
             return;
         }
 
-        // Against cross-site WebSocket hijacking: another site's page could otherwise connect with our cookie.
         if (!IsSameOrigin(context.Request))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -43,7 +41,6 @@ public static class SessionSocketEndpoint
         var cancellationToken = context.RequestAborted;
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
 
-        // A browser can't read the status of a refused upgrade, so the refusal is a close code.
         var session = context.User.GetUserId() is { } userId
             ? await FindAsync(db, id, userId, cancellationToken)
             : null;
@@ -61,7 +58,6 @@ public static class SessionSocketEndpoint
 
         var live = await registry.GetOrOpenAsync(session, cancellationToken);
 
-        // The session may have ended while its LiveSession opened. Ending it again closes what just opened.
         var current = await FindAsync(db, id, session.UserId, cancellationToken);
         if (current is null || !SessionStatuses.IsActive(current.Status))
         {
@@ -77,7 +73,6 @@ public static class SessionSocketEndpoint
     private static Task<SessionEntity?> FindAsync(AppDbContext db, Guid id, Guid userId, CancellationToken cancellationToken) =>
         db.Sessions.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id && s.UserId == userId, cancellationToken);
 
-    // Browsers always send Origin on a WebSocket upgrade. A client without one isn't a browser, so it can't be hijacked.
     private static bool IsSameOrigin(HttpRequest request)
     {
         var origin = request.Headers.Origin.ToString();
@@ -90,7 +85,6 @@ public static class SessionSocketEndpoint
             && string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
     }
 
-    // An ended session's socket gets its final status, then closes.
     private static async Task SendEndedAsync(WebSocket socket, SessionEntity session, TimeProvider time, CancellationToken cancellationToken)
     {
         var message = new ServerMessage
@@ -120,7 +114,6 @@ public static class SessionSocketEndpoint
         }
         catch (Exception exception) when (exception is WebSocketException or OperationCanceledException)
         {
-            // The browser is already gone.
         }
     }
 }

@@ -28,7 +28,6 @@ public sealed partial class FakeProvisioner(
         _ = GoLiveLaterAsync(sessionId);
     }
 
-    // A fake sandbox has nothing to give back.
     public Task TeardownAsync(Guid sessionId, CancellationToken cancellationToken) => Task.CompletedTask;
 
     private async Task GoLiveLaterAsync(Guid sessionId)
@@ -45,7 +44,6 @@ public sealed partial class FakeProvisioner(
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
-            // The app is shutting down; the session stays where it is.
         }
         catch (Exception exception)
         {
@@ -53,8 +51,6 @@ public sealed partial class FakeProvisioner(
         }
     }
 
-    // Only moves sessions still in the expected state, so a session ended meanwhile stays ended.
-    // A null sessionId moves every session in that state.
     private async Task<(int Moved, DateTimeOffset At)> MoveAsync(
         Guid? sessionId, SessionState from, SessionState to, CancellationToken cancellationToken)
     {

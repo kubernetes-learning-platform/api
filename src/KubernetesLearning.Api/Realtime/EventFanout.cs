@@ -5,8 +5,6 @@ using KubernetesLearning.V1;
 
 namespace KubernetesLearning.Api.Realtime;
 
-// Gives each message of one session the next seq and queues it on every open socket of that session.
-// One gate covers both steps, so every socket gets the session's messages in seq order.
 public sealed class EventFanout(SessionStatus initialStatus, TimeProvider time) : IDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -46,8 +44,6 @@ public sealed class EventFanout(SessionStatus initialStatus, TimeProvider time) 
         }
     }
 
-    // Adds a socket. It is queued every message after LastSeq, and Status is the session's status as of LastSeq.
-    // Returns null once the session has closed.
     public async Task<Subscription?> SubscribeAsync(SocketConnection socket, CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
@@ -75,7 +71,6 @@ public sealed class EventFanout(SessionStatus initialStatus, TimeProvider time) 
         }
         catch (ObjectDisposedException)
         {
-            // The session already ended and dropped every socket.
             return;
         }
 
@@ -89,7 +84,6 @@ public sealed class EventFanout(SessionStatus initialStatus, TimeProvider time) 
         }
     }
 
-    // Lets every socket send what's already queued for it, then close. Later messages and sockets are refused.
     public async Task CloseAsync(WebSocketCloseStatus closeStatus, string reason)
     {
         await gate.WaitAsync(CancellationToken.None);
@@ -114,5 +108,4 @@ public sealed class EventFanout(SessionStatus initialStatus, TimeProvider time) 
 
 public sealed record Subscription(ulong LastSeq, SessionStatus Status);
 
-// A serialized ServerMessage. Seq 0 marks a message for one socket only, which isn't part of the session's sequence.
 public readonly record struct OutgoingFrame(ulong Seq, ReadOnlyMemory<byte> Bytes);

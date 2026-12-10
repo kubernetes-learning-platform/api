@@ -10,7 +10,6 @@ public static class SessionStatuses
     public static bool IsActive(SessionState state) =>
         state is SessionState.Queued or SessionState.Starting or SessionState.Live or SessionState.Reconnecting;
 
-    // The status a stored session row stands for.
     public static SessionStatus From(SessionEntity session)
     {
         ArgumentNullException.ThrowIfNull(session);

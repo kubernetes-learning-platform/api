@@ -7,15 +7,11 @@ using KubernetesLearning.V1;
 
 namespace KubernetesLearning.Api.Realtime;
 
-// One browser socket on a live session. The send loop is the only writer to the socket and the receive loop the
-// only reader, which is all a WebSocket allows at once.
 public sealed partial class SocketConnection : IDisposable
 {
-    // Messages waiting to be sent. A socket that falls this far behind is closed, and the browser reconnects.
     public const int QueueCapacity = 1024;
     public const int MaxFrameBytes = 64 * 1024;
 
-    // Registered close code 1013: the server is overloaded, so try again later.
     private const WebSocketCloseStatus TryAgainLater = (WebSocketCloseStatus)1013;
     private static readonly TimeSpan closeTimeout = TimeSpan.FromSeconds(5);
 
@@ -47,14 +43,12 @@ public sealed partial class SocketConnection : IDisposable
         var sending = SendLoopAsync(abort.Token);
         if (await Task.WhenAny(receiving, sending) == receiving)
         {
-            // The browser closed, or broke the protocol: stop sending and answer with a close frame.
             CloseNow(WebSocketCloseStatus.NormalClosure, "");
         }
 
         await sending;
         await session.Events.UnsubscribeAsync(this);
 
-        // The close frame is out. Give the browser a moment to answer it, then drop the connection.
         if (await Task.WhenAny(receiving, Task.Delay(closeTimeout, time, CancellationToken.None)) != receiving)
         {
             await abort.CancelAsync();
@@ -63,7 +57,6 @@ public sealed partial class SocketConnection : IDisposable
         await receiving;
     }
 
-    // Queues a session message. A full queue means the browser stopped reading, so the socket closes.
     public void Enqueue(OutgoingFrame frame)
     {
         if (!queue.Writer.TryWrite(frame))
@@ -72,7 +65,6 @@ public sealed partial class SocketConnection : IDisposable
         }
     }
 
-    // Sends what's already queued, then closes.
     public void Complete(WebSocketCloseStatus status, string reason)
     {
         SetClose(status, reason);
@@ -88,7 +80,6 @@ public sealed partial class SocketConnection : IDisposable
         closeNow.Cancel();
     }
 
-    // The first reason to close wins.
     private void SetClose(WebSocketCloseStatus status, string reason)
     {
         lock (closeGate)
@@ -114,7 +105,6 @@ public sealed partial class SocketConnection : IDisposable
                 return;
             }
 
-            // The first message on every socket is the session's status. It's for this socket only, so its seq is 0.
             await SendAsync(new ServerMessage
             {
                 At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
@@ -137,18 +127,15 @@ public sealed partial class SocketConnection : IDisposable
         }
         catch (OperationCanceledException) when (reading.IsCancellationRequested)
         {
-            // Closing now, or the connection is gone.
         }
         catch (WebSocketException)
         {
-            // The browser went away mid-send.
             return;
         }
 
         await CloseOutputAsync();
     }
 
-    // Null once the session has ended, including when it ended a moment ago and was cleaned up.
     private async Task<Subscription?> SubscribeAsync(CancellationToken cancellationToken)
     {
         try
@@ -211,7 +198,6 @@ public sealed partial class SocketConnection : IDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // The connection is being dropped.
         }
         catch (WebSocketException exception)
         {
@@ -219,10 +205,8 @@ public sealed partial class SocketConnection : IDisposable
         }
     }
 
-    // Milestone 1 answers every message with UNAVAILABLE.
     private void Handle(ClientMessage message) => Reply(ErrorCode.Unavailable, "Not available yet.");
 
-    // An answer to this socket only, outside the session's sequence.
     private void Reply(ErrorCode code, string text) =>
         Enqueue(new OutgoingFrame(0, new ServerMessage
         {
@@ -256,7 +240,6 @@ public sealed partial class SocketConnection : IDisposable
         }
         catch (Exception exception) when (exception is WebSocketException or OperationCanceledException)
         {
-            // The browser is already gone.
         }
     }
 

@@ -32,7 +32,6 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
                 new Claim(ClaimTypes.Name, user.DisplayName),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
-        // Persistent, so the cookie outlives the browser and lasts the 7-day sliding expiry.
         await HttpContext.SignInAsync(new ClaimsPrincipal(identity), new AuthenticationProperties { IsPersistent = true });
 
         return Ok(ToMessage(user));
@@ -54,7 +53,6 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
         if (User.GetUserId() is not { } id
             || await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } user)
         {
-            // The cookie names an account that no longer exists.
             await HttpContext.SignOutAsync();
             return Unauthorized();
         }

@@ -24,7 +24,6 @@ builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db");
 var sandboxMode = builder.Configuration["Sandbox:Mode"];
 if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
 {
-    // Real mode, through RabbitMQ to envmgr, comes in Milestone 2.
     throw new InvalidOperationException($"Sandbox__Mode must be Fake for now, not '{sandboxMode}'.");
 }
 
@@ -44,13 +43,11 @@ builder.Services
         options.Cookie.Name = "kubelab_auth";
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
-        // Local dev runs on plain HTTP; everywhere else the cookie only travels over HTTPS.
         options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
             ? CookieSecurePolicy.SameAsRequest
             : CookieSecurePolicy.Always;
         options.ExpireTimeSpan = TimeSpan.FromDays(7);
         options.SlidingExpiration = true;
-        // An API answers 401 and 403 instead of redirecting to a login page.
         options.Events.OnRedirectToLogin = context =>
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -76,7 +73,6 @@ if (app.Environment.IsDevelopment())
 app.UseErrorBodies();
 app.UseWebSockets(new WebSocketOptions
 {
-    // Pings find a browser that vanished without closing, so its socket doesn't hold a LiveSession's queue.
     KeepAliveInterval = TimeSpan.FromSeconds(20),
     KeepAliveTimeout = TimeSpan.FromSeconds(20),
 });
