@@ -15,7 +15,7 @@ The ASP.NET Core backend (.NET 10) of kubernetes-learning-platform, a live Kuber
 Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the WebSocket endpoint `/ws/sessions/{id}` with binary Protobuf `ClientMessage` / `ServerMessage`, and `/healthz`. Postgres through EF Core and Npgsql. RabbitMQ only for sandbox start and teardown.
 
 - **Owners:** Angela and Matea, who split `api` and `web` by feature. Filip owns `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/`. Say so when a change touches them.
-- **Status:** in progress. Setup (api#6), name-only sign-in (api#7), sessions with `FakeProvisioner` (api#8) and the session socket on `FakeSandboxSession` (api#9) are in; scenarios and the event log are not. There are no tests yet.
+- **Status:** in progress. Setup (api#6), name-only sign-in (api#7), sessions with `FakeProvisioner` (api#8), the session socket on `FakeSandboxSession` (api#9) and the event log with replay and `Resync` (api#10) are in; scenarios are not. There are no tests yet.
 - **Design:** `README.md` here, and ARCHITECTURE §4.1 and §6 in the `docs` repo. Where they disagree, the `docs` repo wins.
 
 ## Layout
@@ -54,10 +54,10 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 
 ## Code rules
 
-- **Persist, then broadcast.** Every `ServerMessage` gets the next per-session `seq` and is written to `session_events` before it is sent. `session_events` is append-only. Terminal output is batched before writing.
+- **Persist, then broadcast.** Every `ServerMessage` gets the next per-session `seq` and is written to `session_events` before it is sent. `session_events` is append-only, and each row holds the serialized `ServerMessage`, so replay sends exactly what the browser saw live. After a restart, `seq` carries on from the log. Terminal output is batched before writing.
 - **`seq` 0 is for one socket.** A socket's first `SessionStatus`, and replies to that socket such as `Error`, have `seq` 0: they aren't numbered, stored or sent to other sockets. Only the socket's send loop writes to it, and only its receive loop reads from it, which is all a WebSocket allows at once.
-- **One lock orders the sockets.** `EventFanout` numbers and queues each message under one lock, so every socket gets the session's messages in `seq` order.
 - **Live sessions are in memory.** `SessionRegistry` holds the `LiveSession` of every active session that has had a socket, so api runs as one instance. A session that ends while its `LiveSession` is opening is ended again, which closes what just opened.
+- **A message that can't be stored isn't sent.** `EventFanout` numbers, stores and queues each message under one lock, so a failed write uses no `seq` and the log never has a gap. Replay and `Resync` read from `EventStore`, then the queue, skipping what the log already sent. A socket whose log read fails closes with 1011 rather than miss messages. After failed writes, `LiveSession` asks the sandbox for a fresh snapshot, because the sockets' topology is behind. Ending a session closes its sockets even when the last status can't be stored.
 - **The learner drives.** Terminal input and `ApplyManifest` are accepted by default and refused only while the helper is acting. A helper turn only starts from a learner's message or answer.
 - **Scenarios need no LLM.** `KubernetesLearning.Scenarios` never depends on the Agent or an LLM. Checks, hints and reset work with the helper off.
 - **The helper can't fake state.** The browser's topology comes only from the sandbox's snapshot and diff stream. The helper emits `ViewIntent`s, never topology.

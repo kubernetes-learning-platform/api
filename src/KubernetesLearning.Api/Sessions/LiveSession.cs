@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using Google.Protobuf.WellKnownTypes;
+using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Realtime;
 using KubernetesLearning.SandboxClient;
@@ -37,10 +38,16 @@ public sealed partial class LiveSession : IAsyncDisposable
     public EventFanout Events { get; }
 
     public static async Task<LiveSession> OpenAsync(
-        SessionEntity session, ISandboxSessionFactory sandboxes, TimeProvider time, ILogger logger, CancellationToken cancellationToken)
+        SessionEntity session,
+        ISandboxSessionFactory sandboxes,
+        EventStore store,
+        TimeProvider time,
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var live = new LiveSession(session, new EventFanout(SessionStatuses.From(session), time), sandboxes, logger);
+        var events = await EventFanout.OpenAsync(session.Id, SessionStatuses.From(session), store, time, cancellationToken);
+        var live = new LiveSession(session, events, sandboxes, logger);
         if (session.Status is SessionState.Live or SessionState.Reconnecting)
         {
             try
@@ -77,14 +84,6 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    public async Task SocketJoinedAsync(CancellationToken cancellationToken)
-    {
-        if (Volatile.Read(ref sandbox) is { } current)
-        {
-            await current.RequestSnapshotAsync(cancellationToken);
-        }
-    }
-
     public async Task EndAsync(SessionEndReason reason)
     {
         await lifecycle.WaitAsync(CancellationToken.None);
@@ -105,8 +104,14 @@ public sealed partial class LiveSession : IAsyncDisposable
 
             var message = StatusMessage(status);
             message.Actor = reason == SessionEndReason.Learner ? Actor.Learner : Actor.System;
-            await Events.PublishAsync(message, CancellationToken.None);
-            await Events.CloseAsync(WebSocketCloseStatus.NormalClosure, "The session has ended.");
+            try
+            {
+                await Events.PublishAsync(message, CancellationToken.None);
+            }
+            finally
+            {
+                await Events.CloseAsync(WebSocketCloseStatus.NormalClosure, "The session has ended.");
+            }
         }
         finally
         {
@@ -158,6 +163,7 @@ public sealed partial class LiveSession : IAsyncDisposable
     private async Task PumpAsync(ISandboxSession source, CancellationToken cancellationToken)
     {
         await Task.Yield();
+        var missed = false;
         try
         {
             await foreach (var frame in source.State.WithCancellation(cancellationToken))
@@ -170,9 +176,19 @@ public sealed partial class LiveSession : IAsyncDisposable
                 try
                 {
                     await Events.PublishAsync(message, cancellationToken);
+                    if (message.BodyCase == ServerMessage.BodyOneofCase.TopologySnapshot)
+                    {
+                        missed = false;
+                    }
+                    else if (missed)
+                    {
+                        await source.RequestSnapshotAsync(cancellationToken);
+                        missed = false;
+                    }
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
+                    missed = true;
                     LogPublishFailed(logger, Id, exception);
                 }
             }

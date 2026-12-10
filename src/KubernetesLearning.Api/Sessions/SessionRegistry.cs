@@ -1,3 +1,4 @@
+using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.SandboxClient;
 using KubernetesLearning.V1;
 using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
@@ -6,6 +7,7 @@ namespace KubernetesLearning.Api.Sessions;
 
 public sealed class SessionRegistry(
     ISandboxSessionFactory sandboxes,
+    EventStore store,
     TimeProvider time,
     ILogger<LiveSession> logger) : IAsyncDisposable
 {
@@ -35,7 +37,7 @@ public sealed class SessionRegistry(
 
         try
         {
-            var live = await LiveSession.OpenAsync(session, sandboxes, time, logger, CancellationToken.None);
+            var live = await LiveSession.OpenAsync(session, sandboxes, store, time, logger, CancellationToken.None);
             opening.SetResult(live);
             return live;
         }
