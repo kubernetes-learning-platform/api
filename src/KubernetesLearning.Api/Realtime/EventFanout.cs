@@ -147,7 +147,3 @@ public sealed class EventFanout : IDisposable
 
     public void Dispose() => gate.Dispose();
 }
-
-public sealed record Subscription(ulong LastSeq, ulong? SnapshotSeq, SessionStatus Status);
-
-public readonly record struct OutgoingFrame(ulong Seq, ReadOnlyMemory<byte> Bytes, ulong? ResyncAfter = null);

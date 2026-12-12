@@ -183,12 +183,15 @@ Migrations live in `Persistence/Migrations/`, which a nested `.editorconfig` mar
 api/
 ├── src/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
+│   │   ├── Abstractions/            # IAuthProvider, ISandboxProvisioner
+│   │   ├── Models/                  # EF entities and their enums, SignInResult, Subscription, OutgoingFrame
+│   │   ├── Extensions/              # ClaimsPrincipalExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
 │   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
-│   │   ├── Provisioning/            # ISandboxProvisioner, RabbitMqProvisioner, fake
-│   │   ├── Auth/                    # IAuthProvider, NameOnlyAuthProvider
-│   │   ├── Persistence/             # AppDbContext, EventStore, Entities/, Migrations/
+│   │   ├── Provisioning/            # RabbitMqProvisioner, fake
+│   │   ├── Auth/                    # NameOnlyAuthProvider
+│   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
 │   │   └── Formatting/              # proto3 JSON formatters, Error bodies
 │   ├── KubernetesLearning.Scenarios/ # Filip
 │   │   └── ScenarioCatalog, ScenarioDefinition, ScenarioRunner
@@ -206,6 +209,8 @@ api/
 ├── Dockerfile                       # SDK build, chiseled ASP.NET runtime, port 8080
 └── .github/                         # CODEOWNERS, workflows/: ci.yml, and contracts-bump.yml and lint-sync.yml for the update bot
 ```
+
+Inside every project, interfaces go in `Abstractions/`, data types (records, enums, event args, results and EF entities) in `Models/`, exceptions in `Exceptions/` and extension-method classes in `Extensions/`, all at the project's root. Everything else lives in a feature folder, such as `Auth/`, `Sessions/` or `Realtime/`. One type per file, named after the type. A type's namespace is the project plus its feature (`KubernetesLearning.Api.Realtime`); the four kind folders never appear in a namespace, so moving a type into one changes no `using`. The EF entities keep `KubernetesLearning.Api.Persistence.Entities`, the namespace the migrations and the model snapshot refer to them by.
 
 ## Configuration
 

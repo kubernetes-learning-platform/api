@@ -23,7 +23,7 @@ Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the Web
 ```
 api/
 ├── src/
-│   ├── KubernetesLearning.Api/        # Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/, Formatting/
+│   ├── KubernetesLearning.Api/        # Abstractions/, Models/, Extensions/; Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/, Formatting/
 │   ├── KubernetesLearning.Scenarios/  # ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/      # AgentRunner, Llm/, Tools/, Budget/, Prompts/
 ├── scenarios/                         # the first scenario, until the `scenarios` repo exists
@@ -74,6 +74,7 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
 - **No comments in code.** Hand-written C# has no comments, `///` doc comments included. Anything a reader needs that the names can't say, such as why a check exists, goes in this file instead, or in `README.md` when it describes behavior. Controller actions get a short `[EndpointSummary("...")]`. gRPC methods are documented by their `rpc` comments in `contracts`' `.proto` files, which the generated base classes carry. Generated code, such as the EF migrations, is left as generated.
 - **Field names.** Private fields are camelCase with no `_` prefix, from the shared `.editorconfig`. Use `this.` only where a parameter has the same name.
+- **Folders (Filip, 2026-12-12).** Inside every project, interfaces go in `Abstractions/`, data types (records, enums, event args, results and EF entities) in `Models/`, exceptions in `Exceptions/` and extension-method classes in `Extensions/`, all at the project's root. Everything else lives in a feature folder, such as `Auth/`, `Sessions/` or `Realtime/`. A feature class that also has an `Add…`, `Use…` or `Map…` extension method, such as `ApiErrors` or `SessionSocketEndpoint`, stays in its feature folder; `Extensions/` is for classes that only hold extension methods. One type per file, named after the type. A type's namespace is the project plus its feature (`KubernetesLearning.Api.Realtime`); the four kind folders never appear in a namespace, so moving a type into one changes no `using`. The EF entities keep `KubernetesLearning.Api.Persistence.Entities`, because the migrations and the model snapshot refer to them by that namespace. Nothing enforces it in CI, so keep to it by hand and in review.
 
 ## Releases and dependencies
 

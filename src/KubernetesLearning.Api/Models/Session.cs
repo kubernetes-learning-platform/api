@@ -26,21 +26,3 @@ public sealed class Session
 
     public DateTimeOffset? EndedAt { get; set; }
 }
-
-public enum SessionState
-{
-    Queued,
-    Starting,
-    Live,
-    Reconnecting,
-    Ended,
-    Failed,
-}
-
-public enum EndReason
-{
-    Learner,
-    Idle,
-    MaxLifetime,
-    StartOver,
-}
