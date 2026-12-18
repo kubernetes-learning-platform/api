@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="KubernetesLearning.Contracts" Version="0.1.2" />
+    <PackageVersion Include="KubernetesLearning.Contracts" Version="0.1.3" />
     <PackageVersion Include="KubernetesLearning.SandboxClient" Version="0.1.0" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
