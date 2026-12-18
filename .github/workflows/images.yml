@@ -1,0 +1,21 @@
+name: images
+
+# Builds the api image for each merge to main and publishes it to GHCR, tagged with the commit SHA.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+jobs:
+  api:
+    permissions:
+      contents: read
+      packages: write
+    uses: kubernetes-learning-platform/platform/.github/workflows/container-publish.yml@main
+    with:
+      image: api
