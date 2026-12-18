@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using Google.Protobuf.WellKnownTypes;
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Realtime;
@@ -163,42 +164,37 @@ public sealed partial class LiveSession : IAsyncDisposable
     private async Task PumpAsync(ISandboxSession source, CancellationToken cancellationToken)
     {
         await Task.Yield();
-        var missed = false;
-        try
+        if (await Attempt.RunUntilCancelledAsync(() => ForwardAllAsync(source, cancellationToken), cancellationToken) is { } failure)
         {
-            await foreach (var frame in source.State.WithCancellation(cancellationToken))
-            {
-                if (ToServerMessage(frame) is not { } message)
-                {
-                    continue;
-                }
+            LogPumpFailed(logger, Id, failure);
+        }
+    }
 
-                try
+    private async Task ForwardAllAsync(ISandboxSession source, CancellationToken cancellationToken)
+    {
+        var missed = false;
+        await foreach (var frame in source.State.WithCancellation(cancellationToken))
+        {
+            if (ToServerMessage(frame) is not { } message)
+            {
+                continue;
+            }
+
+            var failure = await Attempt.RunAsync(
+                async () =>
                 {
                     await Events.PublishAsync(message, cancellationToken);
-                    if (message.BodyCase == ServerMessage.BodyOneofCase.TopologySnapshot)
-                    {
-                        missed = false;
-                    }
-                    else if (missed)
+                    if (missed && message.BodyCase != ServerMessage.BodyOneofCase.TopologySnapshot)
                     {
                         await source.RequestSnapshotAsync(cancellationToken);
-                        missed = false;
                     }
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    missed = true;
-                    LogPublishFailed(logger, Id, exception);
-                }
+                },
+                error => error is not OperationCanceledException);
+            missed = failure is not null;
+            if (failure is not null)
+            {
+                LogPublishFailed(logger, Id, failure);
             }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            LogPumpFailed(logger, Id, exception);
         }
     }
 
@@ -238,16 +234,10 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     private async Task PublishLinkStatusAsync(SessionStatus status, CancellationToken cancellationToken)
     {
-        try
+        if (await Attempt.RunUntilCancelledAsync(
+            () => Events.PublishAsync(StatusMessage(status), cancellationToken), cancellationToken) is { } failure)
         {
-            await Events.PublishAsync(StatusMessage(status), cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            LogPublishFailed(logger, Id, exception);
+            LogPublishFailed(logger, Id, failure);
         }
     }
 

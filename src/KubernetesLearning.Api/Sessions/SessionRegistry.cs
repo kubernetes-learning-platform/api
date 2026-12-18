@@ -1,3 +1,4 @@
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.SandboxClient;
 using KubernetesLearning.V1;
@@ -120,15 +121,6 @@ public sealed class SessionRegistry(
         return await CompletedAsync(opening);
     }
 
-    private static async Task<LiveSession?> CompletedAsync(Task<LiveSession> opening)
-    {
-        try
-        {
-            return await opening;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
+    private static async Task<LiveSession?> CompletedAsync(Task<LiveSession> opening) =>
+        await Attempt.RunAsync<Exception>(() => opening) is null ? await opening : null;
 }

@@ -1,3 +1,4 @@
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Provisioning;
@@ -19,15 +20,7 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
         };
         db.Sessions.Add(session);
 
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: AppDbContext.OneActiveSessionIndex,
-        })
+        if (await Attempt.RunAsync(() => db.SaveChangesAsync(cancellationToken), IsSecondActiveSession) is not null)
         {
             return null;
         }
@@ -69,4 +62,13 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
 
         return await FindAsync(userId, sessionId, cancellationToken);
     }
+
+    private static bool IsSecondActiveSession(Exception failure) => failure is DbUpdateException
+    {
+        InnerException: PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: AppDbContext.OneActiveSessionIndex,
+        },
+    };
 }

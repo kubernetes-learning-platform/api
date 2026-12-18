@@ -1,3 +1,4 @@
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Sessions;
@@ -33,21 +34,19 @@ public sealed partial class FakeProvisioner(
     private async Task GoLiveLaterAsync(Guid sessionId)
     {
         var stopping = lifetime.ApplicationStopping;
-        try
+        if (await Attempt.RunUntilCancelledAsync(() => GoLiveAsync(sessionId, stopping), stopping) is { } failure)
         {
-            await Task.Delay(StartDelay, time, stopping);
-            var (moved, at) = await MoveAsync(sessionId, SessionState.Starting, SessionState.Live, stopping);
-            if (moved > 0)
-            {
-                await registry.SessionWentLiveAsync(sessionId, at, stopping);
-            }
+            LogGoLiveFailed(logger, sessionId, failure);
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+    }
+
+    private async Task GoLiveAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        await Task.Delay(StartDelay, time, cancellationToken);
+        var (moved, at) = await MoveAsync(sessionId, SessionState.Starting, SessionState.Live, cancellationToken);
+        if (moved > 0)
         {
-        }
-        catch (Exception exception)
-        {
-            LogGoLiveFailed(logger, sessionId, exception);
+            await registry.SessionWentLiveAsync(sessionId, at, cancellationToken);
         }
     }
 

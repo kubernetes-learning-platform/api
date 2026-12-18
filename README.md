@@ -192,7 +192,8 @@ api/
 │   │   ├── Provisioning/            # RabbitMqProvisioner, fake
 │   │   ├── Auth/                    # NameOnlyAuthProvider
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
-│   │   └── Formatting/              # proto3 JSON formatters, Error bodies
+│   │   ├── Formatting/              # proto3 JSON formatters, Error bodies
+│   │   └── Errors/                  # Attempt: expected failures as values
 │   ├── KubernetesLearning.Scenarios/ # Filip
 │   │   └── ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/    # Filip
