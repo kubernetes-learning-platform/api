@@ -23,7 +23,7 @@ Entry points: 4 controllers (`Auth`, `Sessions`, `Scenarios`, `Events`), the Web
 ```
 api/
 ├── src/
-│   ├── KubernetesLearning.Api/        # Abstractions/, Models/, Extensions/; Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/, Formatting/
+│   ├── KubernetesLearning.Api/        # Abstractions/, Models/, Extensions/; Controllers/, Realtime/, Sessions/, Provisioning/, Auth/, Persistence/, Formatting/, Errors/
 │   ├── KubernetesLearning.Scenarios/  # ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/      # AgentRunner, Llm/, Tools/, Budget/, Prompts/
 ├── scenarios/                         # the first scenario, until the `scenarios` repo exists
@@ -35,7 +35,7 @@ api/
 ├── Directory.Build.props              # copy from platform/lint, like .editorconfig; .lint-sync records the commit
 ├── compose.yaml                       # local dev only: includes platform's dev Compose (Postgres, Caddy)
 ├── Dockerfile                         # SDK build, chiseled ASP.NET runtime, port 8080
-└── .github/                           # CODEOWNERS, workflows/: ci.yml, and contracts-bump.yml and lint-sync.yml for the update bot
+└── .github/                           # CODEOWNERS, workflows/: ci.yml, images.yml, and contracts-bump.yml and lint-sync.yml for the update bot
 ```
 
 Scripts, when there are any, go in `scripts/`.
@@ -72,13 +72,14 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - **Sessions.** Every session query filters by the signed-in user, and someone else's session answers 404, not 403. The one-active-session rule lives in the partial unique index `ux_sessions_one_active_per_user`, not in a check before the insert, so simultaneous starts stay safe. State changes use a conditional update (`WHERE status = <expected>`), so a session ended meanwhile stays ended. Sandboxes come only through `ISandboxProvisioner`.
 - **REST bodies and errors.** Controllers take and return `rest.proto` messages; `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter` in `Formatting/` handle the proto3 JSON. A failed request returns `Error` as its body: return `ApiErrors.Result(...)` from a controller, never `ProblemDetails`. Model-binding failures, empty error responses and unhandled exceptions become `Error` on their own. `/healthz` includes a database check.
 - **Types and config.** Message types come from the `KubernetesLearning.Contracts` package, never hand-written DTOs. The sandbox is reached only through `ISandboxSession`. Config is env vars only; `README.md` lists them.
+- **Errors.** An unhandled error in an HTTP request becomes a 500 in `ApiErrors`, so controllers and services don't catch. Elsewhere, a failure that's expected, such as a closed socket or a cancelled wait, goes through `Attempt` (`Errors/`), which names the exceptions it expects and hands them back as a value; anything else still throws. A `catch` is only for code that undoes something and rethrows, as in `LiveSession.OpenAsync`. `sandbox` has the same helper and rule.
 - **No comments in code.** Hand-written C# has no comments, `///` doc comments included. Anything a reader needs that the names can't say, such as why a check exists, goes in this file instead, or in `README.md` when it describes behavior. Controller actions get a short `[EndpointSummary("...")]`. gRPC methods are documented by their `rpc` comments in `contracts`' `.proto` files, which the generated base classes carry. Generated code, such as the EF migrations, is left as generated.
 - **Field names.** Private fields are camelCase with no `_` prefix, from the shared `.editorconfig`. Use `this.` only where a parameter has the same name.
 - **Folders (Filip, 2026-12-12).** Inside every project, interfaces go in `Abstractions/`, data types (records, enums, event args, results and EF entities) in `Models/`, exceptions in `Exceptions/` and extension-method classes in `Extensions/`, all at the project's root. Everything else lives in a feature folder, such as `Auth/`, `Sessions/` or `Realtime/`. A feature class that also has an `Add…`, `Use…` or `Map…` extension method, such as `ApiErrors` or `SessionSocketEndpoint`, stays in its feature folder; `Extensions/` is for classes that only hold extension methods. One type per file, named after the type. A type's namespace is the project plus its feature (`KubernetesLearning.Api.Realtime`); the four kind folders never appear in a namespace, so moving a type into one changes no `using`. The EF entities keep `KubernetesLearning.Api.Persistence.Entities`, because the migrations and the model snapshot refer to them by that namespace. Nothing enforces it in CI, so keep to it by hand and in review.
 
 ## Releases and dependencies
 
-- A merge to `main` publishes the `api` image to GHCR, tagged with the commit SHA. A manual deploy picks which one runs.
+- A merge to `main` publishes the `api` image to GHCR, tagged with the commit SHA: `.github/workflows/images.yml` calls `platform`'s `container-publish.yml`. The image is public, so nothing secret may end up in it; the package token reaches the build only as a build secret. A manual deploy picks which one runs.
 - New `contracts` versions arrive as bot commits, `build: bump contracts to X.Y.Z`, from `.github/workflows/contracts-bump.yml`, which calls `platform`'s update bot on `repository_dispatch`. The bot runs `platform`'s `dotnet-ci` on the commit before it pushes to `main`. If that fails, it opens a PR here instead; fix the code in that PR.
 - New lint configs arrive the same way, as `chore: sync lint configs` from `.github/workflows/lint-sync.yml` after a change to `platform/lint/`. If the new rules break the build, the bot opens a PR instead; fix the code in that PR.
 - **Dependabot** (`.github/dependabot.yml`, platform#22) proposes third-party updates weekly, one grouped PR per ecosystem: GitHub Actions as `ci: bump …` and NuGet as `build: bump …`, so neither publishes a release. It ignores `KubernetesLearning.*`, which the update bot handles, and major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK. It reads GitHub Packages through the same Manage Actions access grants as CI.

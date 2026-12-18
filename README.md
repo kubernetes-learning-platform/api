@@ -192,7 +192,8 @@ api/
 │   │   ├── Provisioning/            # RabbitMqProvisioner, fake
 │   │   ├── Auth/                    # NameOnlyAuthProvider
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
-│   │   └── Formatting/              # proto3 JSON formatters, Error bodies
+│   │   ├── Formatting/              # proto3 JSON formatters, Error bodies
+│   │   └── Errors/                  # Attempt: expected failures as values
 │   ├── KubernetesLearning.Scenarios/ # Filip
 │   │   └── ScenarioCatalog, ScenarioDefinition, ScenarioRunner
 │   └── KubernetesLearning.Agent/    # Filip
@@ -207,7 +208,7 @@ api/
 ├── Directory.Build.props            # copy from platform/lint, like .editorconfig; .lint-sync records the commit
 ├── compose.yaml                     # local dev only: includes platform's dev Compose (Postgres, Caddy)
 ├── Dockerfile                       # SDK build, chiseled ASP.NET runtime, port 8080
-└── .github/                         # CODEOWNERS, workflows/: ci.yml, and contracts-bump.yml and lint-sync.yml for the update bot
+└── .github/                         # CODEOWNERS, workflows/: ci.yml, images.yml, and contracts-bump.yml and lint-sync.yml for the update bot
 ```
 
 Inside every project, interfaces go in `Abstractions/`, data types (records, enums, event args, results and EF entities) in `Models/`, exceptions in `Exceptions/` and extension-method classes in `Extensions/`, all at the project's root. Everything else lives in a feature folder, such as `Auth/`, `Sessions/` or `Realtime/`. One type per file, named after the type. A type's namespace is the project plus its feature (`KubernetesLearning.Api.Realtime`); the four kind folders never appear in a namespace, so moving a type into one changes no `using`. The EF entities keep `KubernetesLearning.Api.Persistence.Entities`, the namespace the migrations and the model snapshot refer to them by.
@@ -257,7 +258,7 @@ No sandbox needed. `docker compose up -d --wait` in this repo starts Postgres an
 
 `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and merging needs one approval from anyone other than the author.
 
-**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Caddy, and is only reachable over Tailscale, which is why a light auth mechanism is enough. A merge to `main` publishes an image tagged with the commit SHA, and a manual deploy picks which one runs.
+**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Caddy, and is only reachable over Tailscale, which is why a light auth mechanism is enough. Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and a manual deploy picks which one runs. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
 
 ## Further reading
 

@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Threading.Channels;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.V1;
 
@@ -95,139 +96,133 @@ public sealed partial class SocketConnection : IDisposable
     private async Task SendLoopAsync(CancellationToken cancellationToken)
     {
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, closeNow.Token);
-        try
+        var failure = await Attempt.RunAsync(
+            () => SendUntilClosedAsync(reading.Token, cancellationToken),
+            error => error is WebSocketException
+                || (error is OperationCanceledException && reading.IsCancellationRequested));
+        if (failure is not WebSocketException)
         {
-            var subscription = await SubscribeAsync(cancellationToken);
-            if (subscription is null)
-            {
-                SetClose(WebSocketCloseStatus.NormalClosure, "The session has ended.");
-                await CloseOutputAsync();
-                return;
-            }
-
-            await SendAsync(new ServerMessage
-            {
-                At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
-                Actor = Actor.System,
-                SessionStatus = subscription.Status,
-            }.ToByteArray(), cancellationToken);
-
-            var startAfter = subscription.SnapshotSeq is { } snapshotSeq ? snapshotSeq - 1 : 0;
-            await ReplayAsync(startAfter, subscription.LastSeq, reading.Token, cancellationToken);
-            var sent = subscription.LastSeq;
-
-            await foreach (var frame in queue.Reader.ReadAllAsync(reading.Token))
-            {
-                if (frame.ResyncAfter is { } afterSeq)
-                {
-                    var lastSeq = await session.Events.LastSeqAsync(reading.Token);
-                    await ReplayAsync(afterSeq, lastSeq, reading.Token, cancellationToken);
-                    sent = lastSeq;
-                    continue;
-                }
-
-                if (frame.Seq != 0 && frame.Seq <= sent)
-                {
-                    continue;
-                }
-
-                await SendAsync(frame.Bytes, cancellationToken);
-                sent = Math.Max(sent, frame.Seq);
-            }
+            await CloseOutputAsync();
         }
-        catch (OperationCanceledException) when (reading.IsCancellationRequested)
+    }
+
+    private async Task SendUntilClosedAsync(CancellationToken reading, CancellationToken cancellationToken)
+    {
+        if (await SubscribeAsync(cancellationToken) is not { } subscription)
         {
-        }
-        catch (WebSocketException)
-        {
+            SetClose(WebSocketCloseStatus.NormalClosure, "The session has ended.");
             return;
         }
 
-        await CloseOutputAsync();
+        await SendAsync(new ServerMessage
+        {
+            At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
+            Actor = Actor.System,
+            SessionStatus = subscription.Status,
+        }.ToByteArray(), cancellationToken);
+
+        var startAfter = subscription.SnapshotSeq is { } snapshotSeq ? snapshotSeq - 1 : 0;
+        await ReplayAsync(startAfter, subscription.LastSeq, reading, cancellationToken);
+        var sent = subscription.LastSeq;
+
+        await foreach (var frame in queue.Reader.ReadAllAsync(reading))
+        {
+            if (frame.ResyncAfter is { } afterSeq)
+            {
+                var lastSeq = await session.Events.LastSeqAsync(reading);
+                await ReplayAsync(afterSeq, lastSeq, reading, cancellationToken);
+                sent = lastSeq;
+                continue;
+            }
+
+            if (frame.Seq != 0 && frame.Seq <= sent)
+            {
+                continue;
+            }
+
+            await SendAsync(frame.Bytes, cancellationToken);
+            sent = Math.Max(sent, frame.Seq);
+        }
     }
 
     private async Task ReplayAsync(ulong afterSeq, ulong upToSeq, CancellationToken stop, CancellationToken cancellationToken)
     {
-        try
-        {
-            await foreach (var payload in session.Events.Store.ReadAsync(session.Id, afterSeq, upToSeq, stop))
+        var failure = await Attempt.RunAsync(
+            async () =>
             {
-                await SendAsync(payload, cancellationToken);
-            }
-        }
-        catch (Exception exception) when (exception is not (OperationCanceledException or WebSocketException))
+                await foreach (var payload in session.Events.Store.ReadAsync(session.Id, afterSeq, upToSeq, stop))
+                {
+                    await SendAsync(payload, cancellationToken);
+                }
+            },
+            error => error is not (OperationCanceledException or WebSocketException));
+        if (failure is not null)
         {
-            LogReplayFailed(logger, session.Id, exception);
+            LogReplayFailed(logger, session.Id, failure);
             CloseNow(WebSocketCloseStatus.InternalServerError, "The event log can't be read. Reconnect.");
         }
     }
 
     private async Task<Subscription?> SubscribeAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            return await session.Events.SubscribeAsync(this, cancellationToken);
-        }
-        catch (ObjectDisposedException)
-        {
-            return null;
-        }
+        Subscription? subscription = null;
+        await Attempt.RunAsync<ObjectDisposedException>(
+            async () => subscription = await session.Events.SubscribeAsync(this, cancellationToken));
+        return subscription;
     }
 
     private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
     {
+        var failure = await Attempt.RunAsync(
+            () => ReceiveUntilClosedAsync(cancellationToken),
+            error => error is WebSocketException
+                || (error is OperationCanceledException && cancellationToken.IsCancellationRequested));
+        if (failure is WebSocketException)
+        {
+            LogReceiveFailed(logger, session.Id, failure);
+        }
+    }
+
+    private async Task ReceiveUntilClosedAsync(CancellationToken cancellationToken)
+    {
         var buffer = new byte[4096];
         using var frame = new MemoryStream();
-        try
+        while (true)
         {
-            while (true)
+            var result = await socket.ReceiveAsync(buffer.AsMemory(), cancellationToken);
+            switch (result.MessageType)
             {
-                var result = await socket.ReceiveAsync(buffer.AsMemory(), cancellationToken);
-                switch (result.MessageType)
-                {
-                    case WebSocketMessageType.Close:
-                        return;
-                    case WebSocketMessageType.Text:
-                        SetClose(WebSocketCloseStatus.InvalidMessageType, "Frames are binary ClientMessages.");
-                        return;
-                }
-
-                if (frame.Length + result.Count > MaxFrameBytes)
-                {
-                    SetClose(WebSocketCloseStatus.MessageTooBig, "The frame is too big.");
+                case WebSocketMessageType.Close:
                     return;
-                }
+                case WebSocketMessageType.Text:
+                    SetClose(WebSocketCloseStatus.InvalidMessageType, "Frames are binary ClientMessages.");
+                    return;
+            }
 
-                frame.Write(buffer, 0, result.Count);
-                if (!result.EndOfMessage)
-                {
-                    continue;
-                }
+            if (frame.Length + result.Count > MaxFrameBytes)
+            {
+                SetClose(WebSocketCloseStatus.MessageTooBig, "The frame is too big.");
+                return;
+            }
 
-                ClientMessage message;
-                try
-                {
-                    message = ClientMessage.Parser.ParseFrom(frame.GetBuffer(), 0, (int)frame.Length);
-                }
-                catch (InvalidProtocolBufferException)
-                {
-                    Reply(ErrorCode.InvalidArgument, "The frame isn't a ClientMessage.");
-                    continue;
-                }
-                finally
-                {
-                    frame.SetLength(0);
-                }
+            frame.Write(buffer, 0, result.Count);
+            if (!result.EndOfMessage)
+            {
+                continue;
+            }
 
+            var message = new ClientMessage();
+            var invalid = Attempt.Run<InvalidProtocolBufferException>(
+                () => message.MergeFrom(frame.GetBuffer().AsSpan(0, (int)frame.Length)));
+            frame.SetLength(0);
+            if (invalid is null)
+            {
                 Handle(message);
             }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (WebSocketException exception)
-        {
-            LogReceiveFailed(logger, session.Id, exception);
+            else
+            {
+                Reply(ErrorCode.InvalidArgument, "The frame isn't a ClientMessage.");
+            }
         }
     }
 
@@ -269,13 +264,8 @@ public sealed partial class SocketConnection : IDisposable
         }
 
         using var timeout = new CancellationTokenSource(closeTimeout, time);
-        try
-        {
-            await socket.CloseOutputAsync(status, reason, timeout.Token);
-        }
-        catch (Exception exception) when (exception is WebSocketException or OperationCanceledException)
-        {
-        }
+        await Attempt.RunAsync<WebSocketException, OperationCanceledException>(
+            () => socket.CloseOutputAsync(status, reason, timeout.Token));
     }
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Socket on session {SessionId} failed while receiving")]

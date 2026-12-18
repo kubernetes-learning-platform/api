@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.V1;
 
@@ -107,11 +108,7 @@ public sealed class EventFanout : IDisposable
 
     public async Task UnsubscribeAsync(SocketConnection socket)
     {
-        try
-        {
-            await gate.WaitAsync(CancellationToken.None);
-        }
-        catch (ObjectDisposedException)
+        if (await Attempt.RunAsync<ObjectDisposedException>(() => gate.WaitAsync(CancellationToken.None)) is not null)
         {
             return;
         }

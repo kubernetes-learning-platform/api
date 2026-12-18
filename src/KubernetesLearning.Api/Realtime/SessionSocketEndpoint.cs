@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using KubernetesLearning.Api.Auth;
+using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.V1;
@@ -93,27 +94,18 @@ public static class SessionSocketEndpoint
             Actor = Actor.System,
             SessionStatus = SessionStatuses.From(session),
         };
-        try
+        var failure = await Attempt.RunAsync<WebSocketException>(
+            async () => await socket.SendAsync(message.ToByteArray(), WebSocketMessageType.Binary, endOfMessage: true, cancellationToken));
+        if (failure is null)
         {
-            await socket.SendAsync(message.ToByteArray(), WebSocketMessageType.Binary, endOfMessage: true, cancellationToken);
+            await CloseAsync(socket, WebSocketCloseStatus.NormalClosure, "The session has ended.");
         }
-        catch (WebSocketException)
-        {
-            return;
-        }
-
-        await CloseAsync(socket, WebSocketCloseStatus.NormalClosure, "The session has ended.");
     }
 
     private static async Task CloseAsync(WebSocket socket, WebSocketCloseStatus status, string reason)
     {
         using var timeout = new CancellationTokenSource(closeTimeout);
-        try
-        {
-            await socket.CloseOutputAsync(status, reason, timeout.Token);
-        }
-        catch (Exception exception) when (exception is WebSocketException or OperationCanceledException)
-        {
-        }
+        await Attempt.RunAsync<WebSocketException, OperationCanceledException>(
+            () => socket.CloseOutputAsync(status, reason, timeout.Token));
     }
 }

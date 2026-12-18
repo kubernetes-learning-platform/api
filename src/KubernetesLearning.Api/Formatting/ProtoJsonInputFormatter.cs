@@ -1,5 +1,6 @@
 using System.Text;
 using Google.Protobuf;
+using KubernetesLearning.Api.Errors;
 using Microsoft.AspNetCore.Mvc.Formatters;
 
 namespace KubernetesLearning.Api.Formatting;
@@ -19,14 +20,15 @@ public sealed class ProtoJsonInputFormatter : TextInputFormatter
         using var reader = new StreamReader(context.HttpContext.Request.Body, encoding);
         var json = await reader.ReadToEndAsync(context.HttpContext.RequestAborted);
 
-        try
+        object? message = null;
+        var invalid = Attempt.Run<InvalidProtocolBufferException, InvalidJsonException>(
+            () => message = ProtoJson.Parse(json, context.ModelType));
+        if (invalid is null)
         {
-            return await InputFormatterResult.SuccessAsync(ProtoJson.Parse(json, context.ModelType));
+            return await InputFormatterResult.SuccessAsync(message);
         }
-        catch (Exception exception) when (exception is InvalidProtocolBufferException or InvalidJsonException)
-        {
-            context.ModelState.TryAddModelError(context.ModelName, exception.Message);
-            return await InputFormatterResult.FailureAsync();
-        }
+
+        context.ModelState.TryAddModelError(context.ModelName, invalid.Message);
+        return await InputFormatterResult.FailureAsync();
     }
 }
