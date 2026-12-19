@@ -12,12 +12,14 @@ namespace KubernetesLearning.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IAuthProvider authProvider, SignInMethods methods, AppDbContext db) : ControllerBase
+public sealed class AuthController(IAuthProvider authProvider, SignInMethods methods, AppDbContext db, TimeProvider time) : ControllerBase
 {
+    [AllowAnonymous]
     [EndpointSummary("The ways to sign in here.")]
     [HttpGet("methods")]
     public IActionResult Methods() => Ok(new AuthMethods { Methods = { methods.Offered } });
 
+    [AllowAnonymous]
     [EndpointSummary("Sends the browser to GitHub or Google to sign in.")]
     [HttpGet("login/{provider}")]
     public IActionResult LoginWith(string provider, string? next)
@@ -37,6 +39,7 @@ public sealed class AuthController(IAuthProvider authProvider, SignInMethods met
         return Challenge(new AuthenticationProperties { RedirectUri = local }, provider);
     }
 
+    [AllowAnonymous]
     [EndpointSummary("Signs in with a name, creating the account if needed. Development only.")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken cancellationToken)
@@ -47,7 +50,7 @@ public sealed class AuthController(IAuthProvider authProvider, SignInMethods met
             return ApiErrors.Result(StatusCodes.Status400BadRequest, ErrorCode.InvalidArgument, result.Refusal!);
         }
 
-        await HttpContext.SignInAsync(AuthCookie.PrincipalFor(user), AuthCookie.Properties());
+        await HttpContext.SignInAsync(AuthCookie.PrincipalFor(user), AuthCookie.Properties(time));
         return Ok(ToMessage(user));
     }
 
@@ -59,7 +62,6 @@ public sealed class AuthController(IAuthProvider authProvider, SignInMethods met
         return NoContent();
     }
 
-    [Authorize]
     [EndpointSummary("The signed-in account, or 401.")]
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken cancellationToken)

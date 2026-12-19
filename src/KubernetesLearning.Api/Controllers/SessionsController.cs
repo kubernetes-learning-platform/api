@@ -4,7 +4,6 @@ using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.V1;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Session = KubernetesLearning.V1.Session;
@@ -13,7 +12,6 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 namespace KubernetesLearning.Api.Controllers;
 
 [ApiController]
-[Authorize]
 [Route("api/sessions")]
 public sealed class SessionsController(SessionService sessions) : ControllerBase
 {

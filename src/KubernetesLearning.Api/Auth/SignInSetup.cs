@@ -1,5 +1,8 @@
+using System.Security.Claims;
 using KubernetesLearning.V1;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KubernetesLearning.Api.Auth;
@@ -10,8 +13,14 @@ public static class SignInSetup
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var methods = ReadMethods(configuration["Auth:Methods"], environment.IsDevelopment());
+        var allowed = new AllowedEmails(configuration["Auth:AllowedEmails"]);
+        if (!environment.IsDevelopment())
+        {
+            RequireClosedSite(methods, allowed);
+        }
+
         services.AddSingleton(methods);
-        services.AddSingleton(new AllowedEmails(configuration["Auth:AllowedEmails"]));
+        services.AddSingleton(allowed);
         services.AddScoped<Accounts>();
         services.AddScoped<IAuthProvider, NameOnlyAuthProvider>();
         if (!methods.Offers(AuthMethod.Name))
@@ -28,8 +37,9 @@ public static class SignInSetup
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.Cookie.SecurePolicy = secure;
-                options.ExpireTimeSpan = TimeSpan.FromDays(7);
+                options.ExpireTimeSpan = AuthCookie.IdleLimit;
                 options.SlidingExpiration = true;
+                options.Events.OnValidatePrincipal = context => KeepIfStillAllowedAsync(context, methods, allowed);
                 options.Events.OnRedirectToLogin = context =>
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -59,15 +69,47 @@ public static class SignInSetup
                 ExternalSignIn.Configure(options, ExternalSignIn.Google, client, secure));
         }
 
-        services.AddAuthorization();
+        services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         return services;
+    }
+
+    private static void RequireClosedSite(SignInMethods methods, AllowedEmails allowed)
+    {
+        if (methods.Offers(AuthMethod.Name))
+        {
+            throw new InvalidOperationException("Auth__Methods can't hold name outside Development, because anyone could sign in as anyone.");
+        }
+
+        if (methods.Offered.Count == 0)
+        {
+            throw new InvalidOperationException("Auth__Methods needs github or google outside Development.");
+        }
+
+        if (allowed.IsEmpty)
+        {
+            throw new InvalidOperationException("Auth__AllowedEmails is empty, so nobody could sign in.");
+        }
+    }
+
+    private static async Task KeepIfStillAllowedAsync(CookieValidatePrincipalContext context, SignInMethods methods, AllowedEmails allowed)
+    {
+        var stillAllowed = context.Principal?.FindFirstValue(ClaimTypes.Email) is { } email
+            ? allowed.Among([email]).Count > 0
+            : methods.Offers(AuthMethod.Name);
+        var time = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
+        if (!stillAllowed || AuthCookie.IsTooOld(context.Properties, time))
+        {
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync();
+        }
     }
 
     private static SignInMethods ReadMethods(string? setting, bool development)
     {
         var names = (setting ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var methods = names.Length == 0
-            ? [AuthMethod.Name]
+            ? development ? [AuthMethod.Name] : []
             : names.Select(name => name.ToLowerInvariant() switch
             {
                 "name" => AuthMethod.Name,
@@ -75,6 +117,6 @@ public static class SignInSetup
                 ExternalSignIn.Google => AuthMethod.Google,
                 _ => throw new InvalidOperationException($"Auth__Methods can hold name, github and google, not '{name}'."),
             }).Distinct().ToArray();
-        return new SignInMethods([.. methods.Where(method => development || method != AuthMethod.Name)]);
+        return new SignInMethods(methods);
     }
 }

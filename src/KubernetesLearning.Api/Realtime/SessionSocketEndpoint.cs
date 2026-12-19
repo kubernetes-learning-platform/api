@@ -4,6 +4,7 @@ using Google.Protobuf.WellKnownTypes;
 using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
+using KubernetesLearning.Api.Security;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.V1;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +34,7 @@ public static class SessionSocketEndpoint
             return;
         }
 
-        if (!IsSameOrigin(context.Request))
+        if (!context.Request.IsSameOrigin())
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -73,18 +74,6 @@ public static class SessionSocketEndpoint
 
     private static Task<SessionEntity?> FindAsync(AppDbContext db, Guid id, Guid userId, CancellationToken cancellationToken) =>
         db.Sessions.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id && s.UserId == userId, cancellationToken);
-
-    private static bool IsSameOrigin(HttpRequest request)
-    {
-        var origin = request.Headers.Origin.ToString();
-        if (string.IsNullOrEmpty(origin))
-        {
-            return true;
-        }
-
-        return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-            && string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
-    }
 
     private static async Task SendEndedAsync(WebSocket socket, SessionEntity session, TimeProvider time, CancellationToken cancellationToken)
     {

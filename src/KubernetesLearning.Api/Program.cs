@@ -3,6 +3,7 @@ using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Provisioning;
 using KubernetesLearning.Api.Realtime;
+using KubernetesLearning.Api.Security;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.SandboxClient;
 using Microsoft.AspNetCore.DataProtection;
@@ -36,6 +37,8 @@ builder.Services.AddSingleton<EventStore>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services.AddSignIn(builder.Configuration, builder.Environment);
+builder.Services.AddSignInRateLimit();
+builder.Services.AddTrustedProxy(builder.Configuration);
 
 var app = builder.Build();
 
@@ -46,7 +49,10 @@ if (app.Environment.IsDevelopment())
     await db.Database.MigrateAsync();
 }
 
+app.UseForwardedHeaders();
 app.UseErrorBodies();
+app.UseSameOriginRule();
+app.UseRateLimiter();
 app.UseWebSockets(new WebSocketOptions
 {
     KeepAliveInterval = TimeSpan.FromSeconds(20),
@@ -56,6 +62,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.MapSessionSocket();
-app.MapHealthChecks("/healthz");
+app.MapHealthChecks("/healthz").AllowAnonymous();
 
 await app.RunAsync();
