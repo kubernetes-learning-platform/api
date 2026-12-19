@@ -208,7 +208,7 @@ api/
 ├── Directory.Build.props            # copy from platform/lint, like .editorconfig; .lint-sync records the commit
 ├── compose.yaml                     # local dev only: includes platform's dev Compose (Postgres, Caddy)
 ├── Dockerfile                       # SDK build, chiseled ASP.NET runtime, port 8080
-└── .github/                         # CODEOWNERS, workflows/: ci.yml, images.yml, and contracts-bump.yml and lint-sync.yml for the update bot
+└── .github/                         # CODEOWNERS, workflows/: ci.yml, images.yml, and contracts-bump.yml, sandbox-client-bump.yml and lint-sync.yml for the update bot
 ```
 
 Inside every project, interfaces go in `Abstractions/`, data types (records, enums, event args, results and EF entities) in `Models/`, exceptions in `Exceptions/` and extension-method classes in `Extensions/`, all at the project's root. Everything else lives in a feature folder, such as `Auth/`, `Sessions/` or `Realtime/`. One type per file, named after the type. A type's namespace is the project plus its feature (`KubernetesLearning.Api.Realtime`); the four kind folders never appear in a namespace, so moving a type into one changes no `using`. The EF entities keep `KubernetesLearning.Api.Persistence.Entities`, the namespace the migrations and the model snapshot refer to them by.
@@ -246,7 +246,7 @@ A classic personal access token with `read:packages` works too. CI passes its ow
 docker build --secret id=github-packages-token,env=GITHUB_PACKAGES_TOKEN --tag api .
 ```
 
-The version is pinned once, in `Directory.Packages.props` (Central Package Management), and the projects reference the package without a version, so the update bot can bump it.
+Each version is pinned once, in `Directory.Packages.props` (Central Package Management), and the projects reference the packages without a version, so the update bot can bump them. It moves `api` to every `contracts` and `sandbox` release, and opens a PR instead if `api` doesn't build with one.
 
 ## Local development
 

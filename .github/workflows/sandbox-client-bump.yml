@@ -1,0 +1,23 @@
+name: sandbox-client-bump
+
+on:
+  repository_dispatch:
+    types: [sandbox-published]
+
+permissions: {}
+
+concurrency:
+  group: sandbox-client-bump
+
+jobs:
+  bump:
+    permissions:
+      contents: read
+      packages: read
+    uses: kubernetes-learning-platform/platform/.github/workflows/contracts-bump.yml@main
+    with:
+      package: sandbox-client
+      version: ${{ github.event.client_payload.version }}
+      ci: dotnet-ci
+    secrets:
+      app-private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}

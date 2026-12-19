@@ -83,7 +83,8 @@ The solution is `KubernetesLearning.Api.slnx`, with SDK 10.0 pinned in `global.j
 - New `contracts` versions arrive as bot commits, `build: bump contracts to X.Y.Z`, from `.github/workflows/contracts-bump.yml`, which calls `platform`'s update bot on `repository_dispatch`. The bot runs `platform`'s `dotnet-ci` on the commit before it pushes to `main`. If that fails, it opens a PR here instead; fix the code in that PR.
 - New lint configs arrive the same way, as `chore: sync lint configs` from `.github/workflows/lint-sync.yml` after a change to `platform/lint/`. If the new rules break the build, the bot opens a PR instead; fix the code in that PR.
 - **Dependabot** (`.github/dependabot.yml`, platform#22) proposes third-party updates weekly, one grouped PR per ecosystem: GitHub Actions as `ci: bump …` and NuGet as `build: bump …`, so neither publishes a release. It ignores `KubernetesLearning.*`, which the update bot handles, and major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK. It reads GitHub Packages through the same Manage Actions access grants as CI.
-- `KubernetesLearning.Contracts` is pinned once, on one line in `Directory.Packages.props` (Central Package Management), and every project references it without a version, so the bot can find and bump it. New packages, `KubernetesLearning.SandboxClient` included, get their version there too. See `platform`'s README, Update bot.
+- New `SandboxClient` versions arrive the same way, as `build: bump sandbox-client to X.Y.Z` from `.github/workflows/sandbox-client-bump.yml` after every `sandbox` release.
+- `KubernetesLearning.Contracts` and `KubernetesLearning.SandboxClient` are pinned once, each on one line in `Directory.Packages.props` (Central Package Management), and every project references them without a version, so the bot can find and bump them. New packages get their version there too. See `platform`'s README, Update bot.
 
 ## Commits, branches and PRs
 
