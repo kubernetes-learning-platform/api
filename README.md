@@ -107,7 +107,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 |---|---|
 | `ChatSend` · `TerminalInput` · `TerminalResize` · `ApplyManifest` · `HelperStop` · `AgentAnswer` · `ScenarioNext` · `StepReset` · `Resync{afterSeq}` | `ChatDelta` · `ChatMessage` · `ToolCallStarted` · `ToolCallFinished` · `AgentQuestion` · `HelperState` · `TopologySnapshot` · `TopologyDiff` · `ClusterEvent` · `ViewIntent` · `FaultMarked` · `FaultReverted` · `TrafficSample` · `ScenarioProgress` · `TerminalOutput` · `SessionStatus` · `Error` |
 
-**Persist, then broadcast.** Every server message is written to the event log before it's sent, with terminal output batched (about 50 ms) first. A reconnecting browser sends `Resync{afterSeq}` and catches up from the log, and replay reads the same log.
+**Persist, then broadcast.** Every server message is written to the event log before it's sent, with terminal output batched (about 50 ms) first. A browser that reconnects catches up from the log, and replay reads the same log.
 
 **The learner drives.** Terminal input and `ApplyManifest` are accepted by default and refused only while the helper is acting.
 
@@ -119,7 +119,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - **Going live.** A socket can connect while the session is starting. When it goes live, the sockets get `SessionStatus{LIVE}`, and `SessionRegistry` gives the session a `LiveSession` with a `FakeSandboxSession`. A session that is already live gets its `LiveSession` from its first socket.
 - **What streams.** `LiveSession` turns the sandbox's snapshots, diffs and cluster events into `TopologySnapshot`, `TopologyDiff` and `ClusterEvent` with actor `SYSTEM`, and link changes into `SessionStatus{RECONNECTING}` or `SessionStatus{LIVE}`.
 - **Catching up.** After the first status, a socket gets the session's latest `TopologySnapshot` and everything after it from the event log, then live messages, with no gap or repeat. `TopologyCache` remembers where that snapshot is.
-- **`Resync{afterSeq}`.** Sends every logged message after `afterSeq`, then carries on live, again with no gap or repeat. A browser that reconnects sends the last `seq` it applied. It should ignore any message whose `seq` isn't above that.
+- **`Resync{afterSeq}`.** Sends every logged message after `afterSeq`, then carries on live, again with no gap or repeat. A client passes the last `seq` it applied, and should ignore any message whose `seq` isn't above that. `web` doesn't send it, because a new socket catches up by itself.
 - **When the log can't be written.** That message isn't sent and doesn't use a `seq`, so the log and the sockets never have a gap. Once writes work again, `LiveSession` asks the sandbox for a fresh snapshot, so the topology catches up. If the log can't be read during a replay, the socket closes with **1011**.
 - **After a restart.** A session that is still live gets a new `LiveSession` and sandbox link from its first socket. The sandbox sends a fresh snapshot, and `seq` carries on from the log.
 - **From the browser.** `Resync` works. Every other `ClientMessage` gets `Error{UNAVAILABLE}` for now. A frame that isn't a `ClientMessage` gets `Error{INVALID_ARGUMENT}`.
