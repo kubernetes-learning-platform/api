@@ -75,7 +75,7 @@ Request and response bodies are Protobuf messages from [`contracts`](https://git
 
 `Accounts` finds or creates the account for both, one sign-in at a time under a Postgres advisory lock, so two at once get the same account.
 
-The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. It holds the user's ID, display name and email, and nothing else from the provider. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
+The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. However much it's used, it stops working 14 days after the sign-in. It's encrypted, so only `api` can read it, and it holds the user's ID, display name and email, and nothing else from the provider. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
 
 In local development, anyone who types a name gets that account.
 

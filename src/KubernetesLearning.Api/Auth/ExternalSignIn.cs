@@ -91,7 +91,7 @@ internal static class ExternalSignIn
         var user = await services.GetRequiredService<Accounts>().FindOrCreateAsync(
             context.Scheme.Name, subject, DisplayName(principal, emails[0]), emails, context.HttpContext.RequestAborted);
         context.Principal = AuthCookie.PrincipalFor(user);
-        context.Properties = AuthCookie.Properties();
+        context.Properties = AuthCookie.Properties(services.GetRequiredService<TimeProvider>());
     }
 
     private static string LoginPath(string error, string? next)

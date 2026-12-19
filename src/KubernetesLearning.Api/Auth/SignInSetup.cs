@@ -37,7 +37,7 @@ public static class SignInSetup
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.Cookie.SecurePolicy = secure;
-                options.ExpireTimeSpan = TimeSpan.FromDays(7);
+                options.ExpireTimeSpan = AuthCookie.IdleLimit;
                 options.SlidingExpiration = true;
                 options.Events.OnValidatePrincipal = context => KeepIfStillAllowedAsync(context, methods, allowed);
                 options.Events.OnRedirectToLogin = context =>
@@ -97,7 +97,8 @@ public static class SignInSetup
         var stillAllowed = context.Principal?.FindFirstValue(ClaimTypes.Email) is { } email
             ? allowed.Among([email]).Count > 0
             : methods.Offers(AuthMethod.Name);
-        if (!stillAllowed)
+        var time = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
+        if (!stillAllowed || AuthCookie.IsTooOld(context.Properties, time))
         {
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync();

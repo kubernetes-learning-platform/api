@@ -12,7 +12,7 @@ namespace KubernetesLearning.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IAuthProvider authProvider, SignInMethods methods, AppDbContext db) : ControllerBase
+public sealed class AuthController(IAuthProvider authProvider, SignInMethods methods, AppDbContext db, TimeProvider time) : ControllerBase
 {
     [AllowAnonymous]
     [EndpointSummary("The ways to sign in here.")]
@@ -50,7 +50,7 @@ public sealed class AuthController(IAuthProvider authProvider, SignInMethods met
             return ApiErrors.Result(StatusCodes.Status400BadRequest, ErrorCode.InvalidArgument, result.Refusal!);
         }
 
-        await HttpContext.SignInAsync(AuthCookie.PrincipalFor(user), AuthCookie.Properties());
+        await HttpContext.SignInAsync(AuthCookie.PrincipalFor(user), AuthCookie.Properties(time));
         return Ok(ToMessage(user));
     }
 
