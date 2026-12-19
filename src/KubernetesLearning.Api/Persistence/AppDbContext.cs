@@ -10,6 +10,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<User> Users => Set<User>();
 
+    public DbSet<UserLogin> UserLogins => Set<UserLogin>();
+
     public DbSet<Session> Sessions => Set<Session>();
 
     public DbSet<SessionEvent> SessionEvents => Set<SessionEvent>();
@@ -22,11 +24,21 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             user.ToTable("users");
             user.Property(u => u.Id).HasColumnName("id");
-            user.Property(u => u.DisplayName).HasColumnName("display_name").HasMaxLength(40);
-            user.Property(u => u.AuthProvider).HasColumnName("auth_provider").HasMaxLength(32);
-            user.Property(u => u.AuthSubject).HasColumnName("auth_subject").HasMaxLength(256);
+            user.Property(u => u.DisplayName).HasColumnName("display_name").HasMaxLength(User.MaxDisplayNameLength);
+            user.Property(u => u.Email).HasColumnName("email").HasMaxLength(320);
             user.Property(u => u.CreatedAt).HasColumnName("created_at");
-            user.HasIndex(u => new { u.AuthProvider, u.AuthSubject }).IsUnique();
+            user.HasIndex(u => u.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<UserLogin>(login =>
+        {
+            login.ToTable("user_logins");
+            login.HasKey(l => new { l.Provider, l.Subject });
+            login.Property(l => l.Provider).HasColumnName("provider").HasMaxLength(32);
+            login.Property(l => l.Subject).HasColumnName("subject").HasMaxLength(256);
+            login.Property(l => l.UserId).HasColumnName("user_id");
+            login.Property(l => l.CreatedAt).HasColumnName("created_at");
+            login.HasOne<User>().WithMany().HasForeignKey(l => l.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Session>(session =>

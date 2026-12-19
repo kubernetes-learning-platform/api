@@ -1,10 +1,8 @@
-using System.Security.Claims;
 using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.V1;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,9 +12,32 @@ namespace KubernetesLearning.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) : ControllerBase
+public sealed class AuthController(IAuthProvider authProvider, SignInMethods methods, AppDbContext db) : ControllerBase
 {
-    [EndpointSummary("Signs in, creating the account if needed.")]
+    [EndpointSummary("The ways to sign in here.")]
+    [HttpGet("methods")]
+    public IActionResult Methods() => Ok(new AuthMethods { Methods = { methods.Offered } });
+
+    [EndpointSummary("Sends the browser to GitHub or Google to sign in.")]
+    [HttpGet("login/{provider}")]
+    public IActionResult LoginWith(string provider, string? next)
+    {
+        var method = provider switch
+        {
+            ExternalSignIn.GitHub => AuthMethod.Github,
+            ExternalSignIn.Google => AuthMethod.Google,
+            _ => AuthMethod.Unspecified,
+        };
+        if (!methods.Offers(method))
+        {
+            return NotFound();
+        }
+
+        var local = next is ['/', ..] && Url.IsLocalUrl(next) ? next : "/";
+        return Challenge(new AuthenticationProperties { RedirectUri = local }, provider);
+    }
+
+    [EndpointSummary("Signs in with a name, creating the account if needed. Development only.")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken cancellationToken)
     {
@@ -26,14 +47,7 @@ public sealed class AuthController(IAuthProvider authProvider, AppDbContext db) 
             return ApiErrors.Result(StatusCodes.Status400BadRequest, ErrorCode.InvalidArgument, result.Refusal!);
         }
 
-        var identity = new ClaimsIdentity(
-            [
-                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim(ClaimTypes.Name, user.DisplayName),
-            ],
-            CookieAuthenticationDefaults.AuthenticationScheme);
-        await HttpContext.SignInAsync(new ClaimsPrincipal(identity), new AuthenticationProperties { IsPersistent = true });
-
+        await HttpContext.SignInAsync(AuthCookie.PrincipalFor(user), AuthCookie.Properties());
         return Ok(ToMessage(user));
     }
 

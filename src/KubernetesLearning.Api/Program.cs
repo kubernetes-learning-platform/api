@@ -5,7 +5,6 @@ using KubernetesLearning.Api.Provisioning;
 using KubernetesLearning.Api.Realtime;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.SandboxClient;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -28,7 +27,6 @@ if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
 }
 
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddScoped<IAuthProvider, NameOnlyAuthProvider>();
 builder.Services.AddSingleton<FakeProvisioner>();
 builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequiredService<FakeProvisioner>());
 builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
@@ -37,30 +35,7 @@ builder.Services.AddSandboxClient(builder.Configuration);
 builder.Services.AddSingleton<EventStore>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
-builder.Services
-    .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(options =>
-    {
-        options.Cookie.Name = "kubelab_auth";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Lax;
-        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
-            ? CookieSecurePolicy.SameAsRequest
-            : CookieSecurePolicy.Always;
-        options.ExpireTimeSpan = TimeSpan.FromDays(7);
-        options.SlidingExpiration = true;
-        options.Events.OnRedirectToLogin = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        };
-        options.Events.OnRedirectToAccessDenied = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return Task.CompletedTask;
-        };
-    });
-builder.Services.AddAuthorization();
+builder.Services.AddSignIn(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 

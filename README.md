@@ -45,7 +45,7 @@ Storing each message before sending it supports two features. A reconnecting bro
 
 | Controller | Routes | Purpose |
 |---|---|---|
-| `AuthController` | `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | Delegates to `IAuthProvider`. For now that's `NameOnlyAuthProvider`: you sign in with a display name, and the name is the account. A sturdier mechanism can replace it later (OPEN). |
+| `AuthController` | `GET /api/auth/methods` · `GET /api/auth/login/{provider}` · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | Sign-in with GitHub or Google on the deployed site, and with a name only in local development ([Sign-in](#sign-in)). The providers' return addresses, `/api/auth/callback/github` and `/api/auth/callback/google`, belong to their handlers, not to the controller. |
 | `SessionsController` | `POST /api/sessions` · `GET /api/sessions` · `GET /api/sessions/{id}` · `DELETE /api/sessions/{id}` | Start, list, inspect and end sessions. A start takes an optional `scenarioId`; without one you get a blank cluster. One active session per user, and one scenario per session. |
 | `ScenariosController` | `GET /api/scenarios` · `GET /api/scenarios/{id}` | The scenario catalog for the home screen, with this account's progress. Goals and hint counts are included. Hint text arrives over the socket, and the `helper` notes and `solution` are never sent. |
 | `EventsController` | `GET /api/sessions/{id}/events?afterSeq=&limit=` | Event log pages for the timeline and replay, as protobuf `EventBatch`. |
@@ -54,15 +54,29 @@ Request and response bodies are Protobuf messages from [`contracts`](https://git
 
 ### Sign-in
 
-For Milestone 1 the display name is the account. `POST /api/auth/login` takes `LoginRequest{display_name}`, finds or creates the account and returns `User`:
+`Auth__Methods` picks the ways to sign in, and `GET /api/auth/methods` tells the login page which ones this environment has ([sign-in plan](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/sign-in.md)).
+
+**GitHub and Google**, for the deployed site:
+
+1. `GET /api/auth/login/github?next=/session/…` (or `google`) sends the browser to the provider. `next` is where it lands afterwards; anything but a path on this site becomes `/`.
+2. The provider sends it back to `/api/auth/callback/github` (or `google`), and `api` asks the provider for the account's email addresses.
+3. Only addresses that the provider has **verified** count, and one of them must be in `Auth__AllowedEmails`. Otherwise the browser goes to `/login?error=not_allowed`, and nothing is stored.
+4. `api` sets the cookie and sends the browser to `next`. A sign-in that's cancelled, forged or broken goes to `/login?error=failed`.
+
+- **One account per email.** The same address through GitHub and Google reaches the same account. A login that's already known keeps its account when its address changes to another listed one, unless that address has its own account, which then wins.
+- **GitHub's email list is read by `api` itself** (`ExternalSignIn`), because the GitHub package takes the profile's address without checking that it's verified.
+- The account's name comes from the provider at the first sign-in, cut to 40 characters.
+
+**A name only**, for local development. `POST /api/auth/login` takes `LoginRequest{display_name}`, finds or creates the account and returns `User`. The route doesn't exist outside Development, or when `Auth__Methods` leaves out `name`.
 
 - The name is trimmed and must be 1–40 characters with no control characters; otherwise the response is 400 with `Error{INVALID_ARGUMENT}`.
 - Names match without case, so "Alice", "alice " and "ALICE" are one account. The account keeps the spelling of its first sign-in.
-- Find or create is one upsert, so two tabs signing in at once get the same account.
 
-The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
+`Accounts` finds or creates the account for both, one sign-in at a time under a Postgres advisory lock, so two at once get the same account.
 
-Anyone who types a name gets that account. That's an accepted risk while the stack is reachable only over Tailscale (ARCHITECTURE §10).
+The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. It holds the user's ID, display name and email, and nothing else from the provider. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
+
+In local development, anyone who types a name gets that account.
 
 ### Sessions
 
@@ -165,7 +179,8 @@ The first scenario lives in `scenarios/`. It moves to a `scenarios` repo once th
 Postgres via EF Core + Npgsql:
 
 ```
-users           (id, display_name, auth_provider, auth_subject, created_at)   UNIQUE (auth_provider, auth_subject)
+users           (id, display_name, email?, created_at)   UNIQUE (email), stored in lower case; name-only accounts have none
+user_logins     (provider, subject, user_id, created_at)   PK (provider, subject); provider is github, google or name
 sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, tokens_used, created_at, started_at?, ended_at?)
                 UNIQUE (user_id) WHERE status IN ('queued', 'starting', 'live', 'reconnecting')
 session_events  (session_id, seq, at, kind, payload bytea)   PK (session_id, seq), append-only, deleted with its session
@@ -184,13 +199,13 @@ api/
 ├── src/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Abstractions/            # IAuthProvider, ISandboxProvisioner
-│   │   ├── Models/                  # EF entities and their enums, SignInResult, Subscription, OutgoingFrame
+│   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame
 │   │   ├── Extensions/              # ClaimsPrincipalExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
 │   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
 │   │   ├── Provisioning/            # RabbitMqProvisioner, fake
-│   │   ├── Auth/                    # NameOnlyAuthProvider
+│   │   ├── Auth/                    # SignInSetup, ExternalSignIn, Accounts, AllowedEmails, AuthCookie, NameOnlyAuthProvider
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
 │   │   ├── Formatting/              # proto3 JSON formatters, Error bodies
 │   │   └── Errors/                  # Attempt: expected failures as values
@@ -220,6 +235,10 @@ Env vars only:
 | Variable | Purpose |
 |---|---|
 | `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
+| `Auth__Methods` | The ways to sign in, comma-separated: `name`, `github`, `google`. `name` when it isn't set. `name` is ignored outside Development. |
+| `Auth__AllowedEmails` | The addresses that may sign in with GitHub or Google, comma-separated; case doesn't matter. Empty means nobody. |
+| `Auth__GitHub__ClientId` · `Auth__GitHub__ClientSecret` | The GitHub OAuth app. Required when `Auth__Methods` has `github`; api won't start without them. |
+| `Auth__Google__ClientId` · `Auth__Google__ClientSecret` | The Google OAuth client. Required when `Auth__Methods` has `google`. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
 | `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
 | `Sandbox__FakeScript` | The scripted cluster `FakeSandboxSession` plays, `steady` by default. api won't start with a name SandboxClient doesn't know. |
@@ -254,11 +273,13 @@ Set `GITHUB_PACKAGES_TOKEN` first (see [Packages](#packages)). Build with `dotne
 
 No sandbox needed. `docker compose up -d --wait` in this repo starts Postgres, RabbitMQ and Caddy: `compose.yaml` includes `platform`'s dev Compose, so clone `platform` next to this repo. It's the same stack `web` starts, and `docker compose down` stops it (`down -v` also deletes the database and the queues). `platform`'s README has the routes, `ConnectionStrings__Db` and `RabbitMq__Url`. Run api with `Sandbox__Mode=Fake`: `FakeSandboxSession` plays a scripted cluster, picked with `Sandbox__FakeScript`, and no broker is needed. Caddy serves `web` and `api` together on `http://localhost:8080`, with the same routes as production. `Real` mode comes in Milestone 2.
 
+Signing in with a name needs no setup. To try GitHub and Google locally, put the five `Auth__*` variables in `.env.oauth`, which Git ignores, load it with `set -a; . ./.env.oauth; set +a` before `dotnet run`, and open the app on `http://localhost:8080`, because the OAuth apps send the browser back there.
+
 ## Ownership
 
 `src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and merging needs one approval from anyone other than the author.
 
-**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Traefik, and is only reachable over Tailscale, which is why a light auth mechanism is enough. Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and a manual deploy picks which one runs. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
+**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Traefik, and is only reachable over Tailscale, with sign-in through GitHub or Google. Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and a manual deploy picks which one runs. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
 
 ## Further reading
 
