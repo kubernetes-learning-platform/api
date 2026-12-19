@@ -1,26 +1,24 @@
-using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.V1;
-using Microsoft.EntityFrameworkCore;
+using User = KubernetesLearning.Api.Persistence.Entities.User;
 
 namespace KubernetesLearning.Api.Auth;
 
-public sealed class NameOnlyAuthProvider(AppDbContext db, TimeProvider time) : IAuthProvider
+public sealed class NameOnlyAuthProvider(Accounts accounts) : IAuthProvider
 {
-    public const int MaxNameLength = 40;
-
-    public string Name => "name";
+    private const string Provider = "name";
 
     public async Task<SignInResult> SignInAsync(LoginRequest request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var displayName = request.DisplayName.Trim();
         if (displayName.Length == 0)
         {
             return SignInResult.Refused("Enter a name.");
         }
 
-        if (displayName.Length > MaxNameLength)
+        if (displayName.Length > User.MaxDisplayNameLength)
         {
-            return SignInResult.Refused($"Use a name of at most {MaxNameLength} characters.");
+            return SignInResult.Refused($"Use a name of at most {User.MaxDisplayNameLength} characters.");
         }
 
         if (displayName.Any(char.IsControl))
@@ -28,19 +26,7 @@ public sealed class NameOnlyAuthProvider(AppDbContext db, TimeProvider time) : I
             return SignInResult.Refused("The name contains characters that aren't allowed.");
         }
 
-        var subject = displayName.ToUpperInvariant();
-
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO users (id, display_name, auth_provider, auth_subject, created_at)
-            VALUES ({Guid.CreateVersion7()}, {displayName}, {Name}, {subject}, {time.GetUtcNow()})
-            ON CONFLICT (auth_provider, auth_subject) DO NOTHING
-            """,
-            cancellationToken);
-
-        var user = await db.Users.AsNoTracking()
-            .SingleAsync(u => u.AuthProvider == Name && u.AuthSubject == subject, cancellationToken);
-
-        return SignInResult.Success(user);
+        return SignInResult.Success(await accounts.FindOrCreateAsync(
+            Provider, displayName.ToUpperInvariant(), displayName, emails: [], cancellationToken));
     }
 }
