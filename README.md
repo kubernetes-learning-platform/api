@@ -15,31 +15,31 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
   <img src="assets/api-light.svg" width="100%" alt="Inside the api process. The browser calls the controllers over REST and the socket over WebSocket. The socket hands messages to a LiveSession, which uses the Scenarios library, the Agent library and SandboxClient. Events go to EventFanout, which appends them to Postgres and then sends them back out through the socket. The Provisioner publishes start and teardown requests to RabbitMQ, the Agent calls the LLM API, and SandboxClient talks gRPC to envmgr.">
 </picture>
 
-`api` is the backend and the only service the browser communicates with. It manages authentication, sessions, scenarios and the session event log. It does not run Kubernetes: each cluster runs in its own sandbox, managed by `envmgr`, and `api` relays between the browser and that sandbox while recording the session.
+`api` is the backend, and the only service the browser talks to. It handles sign-in, sessions, scenarios and the session event log. It doesn't run Kubernetes: each cluster runs in its own sandbox, which `envmgr` manages. `api` relays between the browser and that sandbox, and records the session as it goes.
 
-It is a single process composed of three projects:
+It's one process, built from three projects:
 
-- **`KubernetesLearning.Api`**: authentication, sessions, the WebSocket endpoint, persistence and the work queue.
-- **`KubernetesLearning.Scenarios`**: runs scenarios. It applies each step, evaluates the checks that determine whether a step is complete, and resets a step on request. It has no LLM dependency.
-- **`KubernetesLearning.Agent`**: the optional helper. It sends the learner's request to an LLM and executes the typed tools the LLM calls. The LLM API key stays in this process.
+- **`KubernetesLearning.Api`**: sign-in, sessions, the WebSocket endpoint, persistence and the work queue.
+- **`KubernetesLearning.Scenarios`**: runs scenarios. It applies each step, runs the checks that decide whether the step is complete, and resets a step on request. It has no LLM dependency.
+- **`KubernetesLearning.Agent`**: the optional helper. It sends the learner's request to an LLM and runs the typed tools the LLM calls. The LLM API key stays in this process.
 
 | Component | Responsibility |
 |---|---|
 | **Controllers** | REST endpoints: sign in, start and end sessions, list scenarios, page through the event log |
-| **Socket** | The WebSocket for one session. Receives terminal input and chat, and sends terminal output, cluster changes and helper responses |
+| **Socket** | The WebSocket for one session. Takes in terminal input and chat, and sends out terminal output, cluster changes and the helper's replies |
 | **LiveSession** | In-memory state for one running session: the sandbox connection, the scenario runner and, when used, the helper |
 | **EventFanout** | Assigns each outgoing message the next sequence number, stores it in Postgres, then sends it to the browser |
-| **Provisioner** | Requests a sandbox, and later its deletion, through the RabbitMQ work queue |
-| **SandboxClient** | Library from `sandbox` that communicates with `envmgr`. `api` uses only its `ISandboxSession` interface |
+| **Provisioner** | Asks for a sandbox, and later for its deletion, through the RabbitMQ work queue |
+| **SandboxClient** | The library from `sandbox` that talks to `envmgr`. `api` uses only its `ISandboxSession` interface |
 
 ### Message flow
 
 1. The browser sends `TerminalInput` over the socket.
 2. The `LiveSession` forwards it through `SandboxClient` to the shell in the sandbox.
-3. The shell output returns along the same path.
+3. The shell's output comes back the same way.
 4. `EventFanout` assigns it a sequence number, appends it to the event log, and sends it to every browser connected to the session.
 
-Storing each message before sending it supports two features. A reconnecting browser requests everything after the last sequence number it received, and replay reads the same log from the beginning.
+Storing each message before sending it is what makes reconnecting and replay work. A browser that reconnects catches up from the log, and replay reads the same log from the beginning.
 
 ## REST controllers
 
@@ -107,7 +107,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 |---|---|
 | `ChatSend` · `TerminalInput` · `TerminalResize` · `ApplyManifest` · `HelperStop` · `AgentAnswer` · `ScenarioNext` · `StepReset` · `Resync{afterSeq}` | `ChatDelta` · `ChatMessage` · `ToolCallStarted` · `ToolCallFinished` · `AgentQuestion` · `HelperState` · `TopologySnapshot` · `TopologyDiff` · `ClusterEvent` · `ViewIntent` · `FaultMarked` · `FaultReverted` · `TrafficSample` · `ScenarioProgress` · `TerminalOutput` · `SessionStatus` · `Error` |
 
-**Persist, then broadcast.** Every server message is written to the event log before it's sent, with terminal output batched (about 50 ms) first. A reconnecting browser sends `Resync{afterSeq}` and catches up from the log, and replay reads the same log.
+**Persist, then broadcast.** Every server message is written to the event log before it's sent, with terminal output batched (about 50 ms) first. A browser that reconnects catches up from the log, and replay reads the same log.
 
 **The learner drives.** Terminal input and `ApplyManifest` are accepted by default and refused only while the helper is acting.
 
@@ -119,7 +119,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - **Going live.** A socket can connect while the session is starting. When it goes live, the sockets get `SessionStatus{LIVE}`, and `SessionRegistry` gives the session a `LiveSession` with a `FakeSandboxSession`. A session that is already live gets its `LiveSession` from its first socket.
 - **What streams.** `LiveSession` turns the sandbox's snapshots, diffs and cluster events into `TopologySnapshot`, `TopologyDiff` and `ClusterEvent` with actor `SYSTEM`, and link changes into `SessionStatus{RECONNECTING}` or `SessionStatus{LIVE}`.
 - **Catching up.** After the first status, a socket gets the session's latest `TopologySnapshot` and everything after it from the event log, then live messages, with no gap or repeat. `TopologyCache` remembers where that snapshot is.
-- **`Resync{afterSeq}`.** Sends every logged message after `afterSeq`, then carries on live, again with no gap or repeat. A browser that reconnects sends the last `seq` it applied. It should ignore any message whose `seq` isn't above that.
+- **`Resync{afterSeq}`.** Sends every logged message after `afterSeq`, then carries on live, again with no gap or repeat. A client passes the last `seq` it applied, and should ignore any message whose `seq` isn't above that. `web` doesn't send it, because a new socket catches up by itself.
 - **When the log can't be written.** That message isn't sent and doesn't use a `seq`, so the log and the sockets never have a gap. Once writes work again, `LiveSession` asks the sandbox for a fresh snapshot, so the topology catches up. If the log can't be read during a replay, the socket closes with **1011**.
 - **After a restart.** A session that is still live gets a new `LiveSession` and sandbox link from its first socket. The sandbox sends a fresh snapshot, and `seq` carries on from the log.
 - **From the browser.** `Resync` works. Every other `ClientMessage` gets `Error{UNAVAILABLE}` for now. A frame that isn't a `ClientMessage` gets `Error{INVALID_ARGUMENT}`.
@@ -283,7 +283,7 @@ Each version is pinned once, in `Directory.Packages.props` (Central Package Mana
 
 Set `GITHUB_PACKAGES_TOKEN` first (see [Packages](#packages)). Build with `dotnet build -c Release` and check formatting with `dotnet format --verify-no-changes`. `dotnet run --project src/KubernetesLearning.Api` serves `/healthz` on `http://localhost:5149` (set in `Properties/launchSettings.json`, used only by `dotnet run`), and the `docker build` command under [Packages](#packages) builds the image, which listens on port 8080. There are no tests yet.
 
-No sandbox needed. `docker compose up -d --wait` in this repo starts Postgres, RabbitMQ and Caddy: `compose.yaml` includes `platform`'s dev Compose, so clone `platform` next to this repo. It's the same stack `web` starts, and `docker compose down` stops it (`down -v` also deletes the database and the queues). `platform`'s README has the routes, `ConnectionStrings__Db` and `RabbitMq__Url`. Run api with `Sandbox__Mode=Fake`: `FakeSandboxSession` plays a scripted cluster, picked with `Sandbox__FakeScript`, and no broker is needed. Caddy serves `web` and `api` together on `http://localhost:8080`, with the same routes as production. `Real` mode comes in Milestone 2.
+You don't need a sandbox. `docker compose up -d --wait` in this repo starts Postgres, RabbitMQ and Caddy: `compose.yaml` includes `platform`'s dev Compose, so clone `platform` next to this repo. It's the same stack `web` starts, and `docker compose down` stops it (`down -v` also deletes the database and the queues). `platform`'s README has the routes, `ConnectionStrings__Db` and `RabbitMq__Url`. Run api with `Sandbox__Mode=Fake`: `FakeSandboxSession` plays a scripted cluster, picked with `Sandbox__FakeScript`, and no broker is needed. Caddy serves `web` and `api` together on `http://localhost:8080`, with the same routes as production. `Real` mode comes in Milestone 2.
 
 Signing in with a name needs no setup. To try GitHub and Google locally, put the five `Auth__*` variables in `.env.oauth`, which Git ignores, load it with `set -a; . ./.env.oauth; set +a` before `dotnet run`, and open the app on `http://localhost:8080`, because the OAuth apps send the browser back there.
 
