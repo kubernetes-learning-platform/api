@@ -63,6 +63,7 @@ Request and response bodies are Protobuf messages from [`contracts`](https://git
 3. Only addresses that the provider has **verified** count, and one of them must be in `Auth__AllowedEmails`. Otherwise the browser goes to `/login?error=not_allowed`, and nothing is stored.
 4. `api` sets the cookie and sends the browser to `next`. A sign-in that's cancelled, forged or broken goes to `/login?error=failed`.
 
+- **`next` survives a refusal:** it goes back to the login page as `&next=…`, so trying again still lands where the learner was headed.
 - **One account per email.** The same address through GitHub and Google reaches the same account. A login that's already known keeps its account when its address changes to another listed one, unless that address has its own account, which then wins.
 - **GitHub's email list is read by `api` itself** (`ExternalSignIn`), because the GitHub package takes the profile's address without checking that it's verified.
 - The account's name comes from the provider at the first sign-in, cut to 40 characters.
@@ -77,6 +78,15 @@ Request and response bodies are Protobuf messages from [`contracts`](https://git
 The account is kept in the `kubelab_auth` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` outside Development (local dev runs on plain HTTP), with a sliding expiry of 7 days. It holds the user's ID, display name and email, and nothing else from the provider. Its encryption keys are stored in `data_protection_keys`, so a restart doesn't sign anyone out. `GET /api/auth/me` returns `User`, or 401 with `Error{FORBIDDEN}` when nobody is signed in. `POST /api/auth/logout` deletes the cookie and returns 204.
 
 In local development, anyone who types a name gets that account.
+
+### What's closed
+
+- **Everything, unless it's marked open.** A fallback policy needs a signed-in user for every request, so a new endpoint is closed without anyone remembering, and a stranger gets 401 even for a path that doesn't exist. Open are `GET /api/auth/methods`, `GET /api/auth/login/{provider}`, the two callbacks, `/healthz`, and the name login in Development.
+- **The list is checked on every request,** from the email in the cookie and with no database query. Someone taken off `Auth__AllowedEmails` gets 401 at their next request after the deploy, and their cookie is deleted. A name-only cookie counts only where the name login exists.
+- **Changes come from the app's own address.** A request other than `GET`, `HEAD` or `OPTIONS` whose `Origin` isn't this host gets 403, and so does a WebSocket upgrade. `SameSite=Lax` alone would let another site under `filipnikolov.dev` through, because browsers count it as the same site. There's no CORS policy: the app and `api` share one address, and a policy would only let other sites in.
+- **Sign-in attempts are limited** to 30 a minute per client address, counting the provider start and the callback, so about 15 sign-ins. An IPv6 client counts by its /64 network. Over the limit is 429 with `Retry-After`.
+- **Behind a proxy,** `api` takes the client's address and `https` from `X-Forwarded-For` and `X-Forwarded-Proto`, but only when the request comes from this machine or from `Proxy__TrustedNetworks`. Without it, GitHub and Google get an `http://` return address and refuse it. `X-Forwarded-Host` is never read, because Traefik and Caddy keep the real `Host`.
+- **Outside Development, api won't start** with the name login on, with no provider, or with an empty list.
 
 ### Sessions
 
@@ -103,7 +113,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 
 ### How the socket works today
 
-- **Upgrade.** `Origin`, when there is one, must be this host, or the upgrade gets 403. Browsers always send it, so another site's page can't use our cookie. Then the sign-in cookie must belong to the session's owner. Anyone else is accepted and closed at once with **1008**, because a browser can't read the status of a refused upgrade.
+- **Upgrade.** `Origin`, when there is one, must be this host, or the upgrade gets 403. Browsers always send it, so another site's page can't use our cookie. Without a valid sign-in cookie, the upgrade gets 401. A signed-in user who isn't the session's owner is accepted and closed at once with **1008**, because a browser can't read the status of a refused upgrade.
 - **First message.** Every socket starts with the session's current `SessionStatus`, with `seq` 0.
 - **`seq`.** Messages for the session get its next `seq`, from 1, and every open socket of the session gets the same messages in the same order. A message with `seq` 0 is for that socket only and isn't part of the sequence: the first status, and replies such as `Error`. `seq` carries on from the event log when api restarts.
 - **Going live.** A socket can connect while the session is starting. When it goes live, the sockets get `SessionStatus{LIVE}`, and `SessionRegistry` gives the session a `LiveSession` with a `FakeSandboxSession`. A session that is already live gets its `LiveSession` from its first socket.
@@ -200,12 +210,13 @@ api/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Abstractions/            # IAuthProvider, ISandboxProvisioner
 │   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame
-│   │   ├── Extensions/              # ClaimsPrincipalExtensions
+│   │   ├── Extensions/              # ClaimsPrincipalExtensions, HttpRequestExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
 │   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
 │   │   ├── Provisioning/            # RabbitMqProvisioner, fake
 │   │   ├── Auth/                    # SignInSetup, ExternalSignIn, Accounts, AllowedEmails, AuthCookie, NameOnlyAuthProvider
+│   │   ├── Security/                # SameOriginRule, SignInRateLimit, TrustedProxy
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
 │   │   ├── Formatting/              # proto3 JSON formatters, Error bodies
 │   │   └── Errors/                  # Attempt: expected failures as values
@@ -235,10 +246,11 @@ Env vars only:
 | Variable | Purpose |
 |---|---|
 | `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
-| `Auth__Methods` | The ways to sign in, comma-separated: `name`, `github`, `google`. `name` when it isn't set. `name` is ignored outside Development. |
-| `Auth__AllowedEmails` | The addresses that may sign in with GitHub or Google, comma-separated; case doesn't matter. Empty means nobody. |
+| `Auth__Methods` | The ways to sign in, comma-separated: `name`, `github`, `google`. `name` in Development when it isn't set. Outside Development it needs `github` or `google`, and can't hold `name`. |
+| `Auth__AllowedEmails` | The addresses that may sign in with GitHub or Google, comma-separated; case doesn't matter. Outside Development, api won't start while it's empty. |
 | `Auth__GitHub__ClientId` · `Auth__GitHub__ClientSecret` | The GitHub OAuth app. Required when `Auth__Methods` has `github`; api won't start without them. |
 | `Auth__Google__ClientId` · `Auth__Google__ClientSecret` | The Google OAuth client. Required when `Auth__Methods` has `google`. |
+| `Proxy__TrustedNetworks` | Networks whose `X-Forwarded-*` headers api believes, comma-separated, such as `10.42.0.0/16` for the pods on k3s. This machine is always trusted. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
 | `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
 | `Sandbox__FakeScript` | The scripted cluster `FakeSandboxSession` plays, `steady` by default. api won't start with a name SandboxClient doesn't know. |

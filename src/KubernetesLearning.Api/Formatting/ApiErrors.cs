@@ -46,6 +46,7 @@ public static class ApiErrors
         StatusCodes.Status403Forbidden => (ErrorCode.Forbidden, "That isn't allowed."),
         StatusCodes.Status404NotFound => (ErrorCode.NotFound, "Not found."),
         StatusCodes.Status409Conflict => (ErrorCode.Conflict, "The request clashes with the current state."),
+        StatusCodes.Status429TooManyRequests => (ErrorCode.Unavailable, "Too many sign-ins from here. Wait a minute and try again."),
         StatusCodes.Status503ServiceUnavailable => (ErrorCode.Unavailable, "The service is unavailable. Try again later."),
         >= 500 => (ErrorCode.Internal, "Something went wrong on the server."),
         _ => (ErrorCode.InvalidArgument, "The request is invalid."),
@@ -57,7 +58,7 @@ public static class ApiErrors
         {
             Code = code,
             Message = message,
-            Retryable = response.StatusCode == StatusCodes.Status503ServiceUnavailable,
+            Retryable = response.StatusCode is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable,
         };
         response.ContentType = "application/json; charset=utf-8";
         return response.WriteAsync(ProtoJson.Format(error), response.HttpContext.RequestAborted);

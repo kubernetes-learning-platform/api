@@ -30,7 +30,7 @@ internal static class ExternalSignIn
         options.Events.OnTicketReceived = FinishAsync;
         options.Events.OnRemoteFailure = context =>
         {
-            context.Response.Redirect("/login?error=failed");
+            context.Response.Redirect(LoginPath("failed", context.Properties?.RedirectUri));
             context.HandleResponse();
             return Task.CompletedTask;
         };
@@ -81,7 +81,7 @@ internal static class ExternalSignIn
             .Among(principal.FindAll(VerifiedEmail).Select(claim => claim.Value));
         if (emails.Count == 0)
         {
-            context.Response.Redirect("/login?error=not_allowed");
+            context.Response.Redirect(LoginPath("not_allowed", context.ReturnUri));
             context.HandleResponse();
             return;
         }
@@ -92,6 +92,12 @@ internal static class ExternalSignIn
             context.Scheme.Name, subject, DisplayName(principal, emails[0]), emails, context.HttpContext.RequestAborted);
         context.Principal = AuthCookie.PrincipalFor(user);
         context.Properties = AuthCookie.Properties();
+    }
+
+    private static string LoginPath(string error, string? next)
+    {
+        var query = QueryString.Create("error", error);
+        return "/login" + (next is null or "/" ? query : query.Add("next", next));
     }
 
     private static string DisplayName(ClaimsPrincipal principal, string email)
