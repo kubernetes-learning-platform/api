@@ -1,5 +1,6 @@
 using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
+using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.SandboxClient;
 using KubernetesLearning.V1;
 using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
@@ -9,6 +10,7 @@ namespace KubernetesLearning.Api.Sessions;
 public sealed class SessionRegistry(
     ISandboxSessionFactory sandboxes,
     EventStore store,
+    QueuePositions positions,
     TimeProvider time,
     ILogger<LiveSession> logger) : IAsyncDisposable
 {
@@ -38,7 +40,10 @@ public sealed class SessionRegistry(
 
         try
         {
-            var live = await LiveSession.OpenAsync(session, sandboxes, store, time, logger, CancellationToken.None);
+            var queuePosition = session.Status == SessionState.Queued
+                ? await positions.PositionAsync(session.Id, CancellationToken.None)
+                : null;
+            var live = await LiveSession.OpenAsync(session, queuePosition, sandboxes, store, time, logger, CancellationToken.None);
             opening.SetResult(live);
             return live;
         }
@@ -51,6 +56,22 @@ public sealed class SessionRegistry(
 
             opening.SetException(exception);
             throw;
+        }
+    }
+
+    public async Task SessionQueuedAsync(Guid sessionId, uint position, CancellationToken cancellationToken)
+    {
+        if (await FindAsync(sessionId) is { } live)
+        {
+            await Attempt.RunAsync<ObjectDisposedException>(() => live.QueuedAsync(position, cancellationToken));
+        }
+    }
+
+    public async Task SessionStartingAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        if (await FindAsync(sessionId) is { } live)
+        {
+            await Attempt.RunAsync<ObjectDisposedException>(() => live.StartingAsync(cancellationToken));
         }
     }
 

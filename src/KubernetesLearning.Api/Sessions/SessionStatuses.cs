@@ -44,6 +44,35 @@ public static class SessionStatuses
         return status;
     }
 
+    public static SessionStatus From(SessionEntity session, uint? queuePosition)
+    {
+        var status = From(session);
+        if (status.Phase != SessionPhase.Queued)
+        {
+            return status;
+        }
+
+        if (queuePosition is { } position)
+        {
+            status.QueuePosition = position;
+            return status;
+        }
+
+        return Starting(StartingStep.WaitingForSandbox);
+    }
+
+    public static SessionStatus Queued(uint position) => new() { Phase = SessionPhase.Queued, QueuePosition = position };
+
+    public static SessionStatus Starting(StartingStep step) => new() { Phase = SessionPhase.Starting, StartingStep = step };
+
+    public static StartingStep? StepOf(ClusterPhase phase) => phase switch
+    {
+        ClusterPhase.Booting => StartingStep.CreatingNodes,
+        ClusterPhase.NodesUp => StartingStep.StartingControlPlane,
+        ClusterPhase.ControlPlaneReady => StartingStep.JoiningWorkers,
+        _ => null,
+    };
+
     public static SessionEndReason ToProto(EndReason reason) => reason switch
     {
         EndReason.Learner => SessionEndReason.Learner,

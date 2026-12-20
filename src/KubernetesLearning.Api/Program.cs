@@ -34,12 +34,11 @@ if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
 }
 
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<FakeProvisioner>();
-builder.Services.AddSingleton<ISandboxProvisioner>(services => services.GetRequiredService<FakeProvisioner>());
-builder.Services.AddHostedService(services => services.GetRequiredService<FakeProvisioner>());
+builder.Services.AddFakeProvisioner(builder.Configuration);
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddSandboxClient(builder.Configuration);
 builder.Services.AddSingleton<EventStore>();
+builder.Services.AddSingleton<QueuePositions>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services.AddSignIn(builder.Configuration, builder.Environment);
