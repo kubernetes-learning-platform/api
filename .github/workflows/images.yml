@@ -1,6 +1,6 @@
 name: images
 
-# Builds the api image for each merge to main and publishes it to GHCR, tagged with the commit SHA.
+# Publishes the api image to GHCR for each merge to main, tagged with the commit SHA, then has infra deploy it.
 on:
   push:
     branches: [main]
@@ -19,3 +19,12 @@ jobs:
     uses: kubernetes-learning-platform/platform/.github/workflows/container-publish.yml@main
     with:
       image: api
+
+  deploy:
+    needs: api
+    permissions: {}
+    uses: kubernetes-learning-platform/platform/.github/workflows/stack-updated.yml@main
+    with:
+      image: api
+    secrets:
+      UPDATE_BOT_PRIVATE_KEY: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
