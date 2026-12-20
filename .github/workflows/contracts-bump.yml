@@ -1,4 +1,5 @@
-name: contracts-bump
+name: Bump contracts
+run-name: Bump contracts to ${{ github.event.client_payload.version }}
 
 on:
   repository_dispatch:
@@ -11,6 +12,7 @@ concurrency:
 
 jobs:
   bump:
+    name: Bump
     permissions:
       contents: read
       packages: read

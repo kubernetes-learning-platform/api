@@ -1,4 +1,5 @@
-name: lint-sync
+name: Sync lint configs
+run-name: Sync lint configs
 
 on:
   repository_dispatch:
@@ -11,6 +12,7 @@ concurrency:
 
 jobs:
   sync:
+    name: Sync
     permissions:
       contents: read
       packages: read

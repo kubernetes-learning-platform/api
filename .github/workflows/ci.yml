@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 # Runs platform's .NET checks. Images are built and pushed on main, not here.
 on:
@@ -7,8 +7,13 @@ on:
 permissions: {}
 
 jobs:
-  ci:
+  dotnet:
+    name: .NET
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
-    uses: kubernetes-learning-platform/platform/.github/workflows/dotnet-ci.yml@main
+    steps:
+      - name: Check the repo
+        uses: kubernetes-learning-platform/platform/.github/actions/dotnet-ci@main

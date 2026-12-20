@@ -1,0 +1,39 @@
+name: PR
+
+# Checks the PR title, assigns the author and asks Copilot to review feat PRs, with platform's shared actions.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  title:
+    name: Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the PR title
+        uses: kubernetes-learning-platform/platform/.github/actions/pr-title@main
+
+  assign:
+    name: Assign author
+    if: contains(fromJSON('["opened", "reopened"]'), github.event.action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Assign the PR to its author
+        uses: kubernetes-learning-platform/platform/.github/actions/pr-assign@main
+
+  copilot:
+    name: Copilot review
+    if: contains(fromJSON('["opened", "ready_for_review"]'), github.event.action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Request Copilot review
+        uses: kubernetes-learning-platform/platform/.github/actions/copilot-review@main
