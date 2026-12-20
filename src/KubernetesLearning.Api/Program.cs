@@ -9,6 +9,12 @@ using KubernetesLearning.SandboxClient;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
+AppDomain.CurrentDomain.UnhandledException += (_, crash) =>
+{
+    Console.Error.WriteLine($"Unhandled exception. {crash.ExceptionObject}");
+    Environment.Exit(1);
+};
+
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("Db");
@@ -40,13 +46,19 @@ builder.Services.AddSignIn(builder.Configuration, builder.Environment);
 builder.Services.AddSignInRateLimit();
 builder.Services.AddTrustedProxy(builder.Configuration);
 
-var app = builder.Build();
+await using var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+var migrateOnly = args is ["migrate"];
+if (migrateOnly || app.Environment.IsDevelopment())
 {
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
+}
+
+if (migrateOnly)
+{
+    return;
 }
 
 app.UseForwardedHeaders();

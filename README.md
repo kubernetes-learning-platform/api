@@ -245,7 +245,7 @@ Env vars only:
 
 | Variable | Purpose |
 |---|---|
-| `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. In Development, pending EF Core migrations run at startup. |
+| `ConnectionStrings__Db` | Postgres connection string. Required; api won't start without it. |
 | `Auth__Methods` | The ways to sign in, comma-separated: `name`, `github`, `google`. `name` in Development when it isn't set. Outside Development it needs `github` or `google`, and can't hold `name`. |
 | `Auth__AllowedEmails` | The addresses that may sign in with GitHub or Google, comma-separated; case doesn't matter. Outside Development, api won't start while it's empty. |
 | `Auth__GitHub__ClientId` · `Auth__GitHub__ClientSecret` | The GitHub OAuth app. Required when `Auth__Methods` has `github`; api won't start without them. |
@@ -258,6 +258,15 @@ Env vars only:
 | `Agent__TokenBudget` | Per-session token cap |
 | `Agent__MaxConcurrentTurns` | Global limit on concurrent helper turns |
 | `Session__IdleMinutes` | Idle timeout, about 30 by default |
+
+## Migrations
+
+| Where | When pending EF Core migrations run |
+|---|---|
+| Development | At startup |
+| Deployed | Before `api` starts: the chart's init container runs the same image, with the same settings, and the one argument `migrate` |
+
+`migrate` applies what's pending and exits without serving: 0 when it's done or there was nothing to do, 1 on failure, which fails the deploy. Started without it outside Development, `api` never changes the database. A rollback puts the old `api` back but doesn't undo a migration, so only remove or rename something once no running version uses it ([helm-chart.md §5](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/helm-chart.md#5-deploying-and-rolling-back)).
 
 ## Packages
 
