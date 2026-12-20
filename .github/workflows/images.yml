@@ -1,4 +1,4 @@
-name: images
+name: Publish images
 
 # Publishes the api image to GHCR for each merge to main, tagged with the commit SHA, then has infra deploy it.
 on:
@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   api:
+    name: Image
     permissions:
       contents: read
       packages: write
@@ -21,6 +22,7 @@ jobs:
       image: api
 
   deploy:
+    name: Deploy
     needs: api
     permissions: {}
     uses: kubernetes-learning-platform/platform/.github/workflows/stack-updated.yml@main
