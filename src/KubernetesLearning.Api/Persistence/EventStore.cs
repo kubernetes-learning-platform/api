@@ -8,7 +8,9 @@ namespace KubernetesLearning.Api.Persistence;
 public sealed class EventStore(IServiceScopeFactory scopes)
 {
     public const int PageSize = 200;
+    public const int TerminalHistoryRows = 200;
     public static readonly string SnapshotKind = KindOf(ServerMessage.BodyOneofCase.TopologySnapshot);
+    public static readonly string TerminalOutputKind = KindOf(ServerMessage.BodyOneofCase.TerminalOutput);
 
     public async Task AppendAsync(Guid sessionId, ServerMessage message, byte[] payload, CancellationToken cancellationToken)
     {
@@ -62,6 +64,24 @@ public sealed class EventStore(IServiceScopeFactory scopes)
             }
 
             after = page[^1].Seq;
+        }
+    }
+
+    public async IAsyncEnumerable<byte[]> ReadTerminalHistoryAsync(
+        Guid sessionId, ulong upToSeq, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var upTo = checked((long)upToSeq);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var newestFirst = await db.SessionEvents.AsNoTracking()
+            .Where(e => e.SessionId == sessionId && e.Kind == TerminalOutputKind && e.Seq <= upTo)
+            .OrderByDescending(e => e.Seq)
+            .Take(TerminalHistoryRows)
+            .Select(e => e.Payload)
+            .ToListAsync(cancellationToken);
+        for (var i = newestFirst.Count - 1; i >= 0; i--)
+        {
+            yield return newestFirst[i];
         }
     }
 
