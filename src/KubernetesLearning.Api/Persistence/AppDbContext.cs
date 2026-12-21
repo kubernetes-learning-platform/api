@@ -8,6 +8,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 {
     public const string OneActiveSessionIndex = "ux_sessions_one_active_per_user";
 
+    public const int FailureMessageLength = 512;
+
     public DbSet<User> Users => Set<User>();
 
     public DbSet<UserLogin> UserLogins => Set<UserLogin>();
@@ -54,6 +56,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .HasConversion(v => ToText(v), v => Enum.Parse<SessionState>(v, ignoreCase: true));
             session.Property(s => s.EndReason).HasColumnName("end_reason").HasMaxLength(16)
                 .HasConversion(v => ToSnakeText(v!.Value), v => ParseEndReason(v));
+            session.Property(s => s.FailureMessage).HasColumnName("failure_message").HasMaxLength(FailureMessageLength);
             session.Property(s => s.TokensUsed).HasColumnName("tokens_used");
             session.Property(s => s.CreatedAt).HasColumnName("created_at");
             session.Property(s => s.StartedAt).HasColumnName("started_at");

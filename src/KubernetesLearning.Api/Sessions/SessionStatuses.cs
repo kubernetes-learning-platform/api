@@ -1,4 +1,5 @@
 using Google.Protobuf.WellKnownTypes;
+using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.V1;
 using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
@@ -7,6 +8,8 @@ namespace KubernetesLearning.Api.Sessions;
 
 public static class SessionStatuses
 {
+    public const string DefaultFailure = "Your cluster couldn't be created. Start a new session.";
+
     public static bool IsActive(SessionState state) =>
         state is SessionState.Queued or SessionState.Starting or SessionState.Live or SessionState.Reconnecting;
 
@@ -41,6 +44,11 @@ public static class SessionStatuses
             status.EndReason = ToProto(reason);
         }
 
+        if (session.Status == SessionState.Failed)
+        {
+            status.Failure = Failure(session.FailureMessage);
+        }
+
         return status;
     }
 
@@ -59,6 +67,18 @@ public static class SessionStatuses
         }
 
         return Starting(StartingStep.WaitingForSandbox);
+    }
+
+    public static Error Failure(string? message) => new()
+    {
+        Code = ErrorCode.Internal,
+        Message = string.IsNullOrWhiteSpace(message) ? DefaultFailure : message,
+    };
+
+    public static string FailureText(string? message)
+    {
+        var text = string.IsNullOrWhiteSpace(message) ? DefaultFailure : message.Trim();
+        return text.Length <= AppDbContext.FailureMessageLength ? text : text[..AppDbContext.FailureMessageLength];
     }
 
     public static SessionStatus Queued(uint position) => new() { Phase = SessionPhase.Queued, QueuePosition = position };

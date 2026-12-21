@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox; scenarios are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox. Real mode asks `envmgr` for sandboxes through RabbitMQ; the live session on the real sandbox and scenarios are still to come, and there are no tests yet.
 
 ---
 
@@ -93,7 +93,7 @@ In local development, anyone who types a name gets that account.
 Every `/api/sessions` route needs a signed-in user and only sees that user's sessions; anyone else's session answers 404.
 
 - `POST /api/sessions` with no body, `{}` or no `scenario_id` starts a blank cluster and returns 201 with `Session`. A `scenario_id` answers 404 for now, because there are no scenarios yet.
-- A user has at most one active session (`queued`, `starting`, `live` or `reconnecting`), enforced by a partial unique index, so even simultaneous starts get one session. Another start returns 409 with `Error{CONFLICT}`.
+- A user has at most one active session (`queued`, `starting`, `live` or `reconnecting`), enforced by a partial unique index, so even simultaneous starts get one session. Another start returns 409 with `Error{CONFLICT}`. In Real mode, a start that RabbitMQ doesn't take returns 503 with `Error{UNAVAILABLE}`, retryable, and stores nothing.
 - `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
 - `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
 
@@ -103,7 +103,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - **The boot.** A session that starts gets `SessionStatus{STARTING}` with `WAITING_FOR_SANDBOX`. About two seconds later its `LiveSession` opens a `FakeSandboxSession` and sends `CONNECTING`, and each `ClusterStatus` the fake sends during its boot (about six seconds) becomes a step: `BOOTING` is `CREATING_NODES`, `NODES_UP` is `STARTING_CONTROL_PLANE`, and `CONTROL_PLANE_READY` is `JOINING_WORKERS`. At `READY` the session goes `live`, with the cluster's first snapshot already sent.
 - **After a restart.** Sessions a restart left `starting` boot again, and queued sessions start as the capacity allows.
 
-`Real` mode, through RabbitMQ to `envmgr`, comes in Milestone 2.
+With `Sandbox__Mode=Real`, `RabbitMqProvisioner` asks `envmgr` for the sandbox through RabbitMQ, as [Starting a sandbox](#starting-a-sandbox) describes. In both modes, `SessionBoot` boots a session once it's `starting`.
 
 ## WebSocket
 
@@ -149,11 +149,18 @@ A ping every 20 seconds finds browsers that vanished without closing.
 
 Starts arrive in bursts and capacity is limited, so requests wait in a RabbitMQ work queue ([ADR 0002](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0002-learner-driven-scenarios-and-scale-target.md)). Only start and teardown use it; everything live streams directly.
 
-1. `POST /api/sessions` creates a `queued` session and publishes `ProvisionRequest` with a publisher confirm. If the broker can't be reached, it returns "try again".
-2. The browser sees `SessionStatus{queued, position}`. `api` computes the position from its own `queued` sessions, because RabbitMQ doesn't report it.
-3. `ProvisionResult` carries the sandbox id and the `envmgr` address. `api` stores both and opens `Connect`. If the session was cancelled meanwhile, it publishes a teardown instead.
-4. A dead-lettered request marks the session failed and tells the browser.
-5. Ending a session publishes `TeardownRequest`, so a teardown survives an `envmgr` restart.
+The queue names, their settings and the rules for taking a message are in the docs repo's [work-queue.md](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/work-queue.md), which `envmgr` follows too.
+
+1. `POST /api/sessions` creates a `queued` session and publishes `ProvisionRequest` to `sandbox.provision` with a publisher confirm and `mandatory`, with the session's id as `request_id`. If RabbitMQ can't be reached or doesn't confirm within 10 seconds, the session is deleted again and the request gets 503 with `Error{UNAVAILABLE}`, retryable.
+2. The browser sees `SessionStatus{QUEUED}` with its place, counted from the `queued` sessions in Postgres, because RabbitMQ doesn't report it. A session that leaves the queue, by starting, failing or ending, moves the others up.
+3. `ProvisionResult` on `sandbox.results` carries the sandbox id and the `envmgr` address. `api` stores them as `sandbox_id` and `sandbox_host`, the session moves to `starting`, and its boot opens `Connect` there.
+4. A sandbox for a session that has ended or failed, or a second sandbox for one that has one, gets a `TeardownRequest` at once, so a session ended while it was queued is torn down as soon as its sandbox exists. The same result twice changes nothing.
+5. `ProvisionResult.failed`, or a request that RabbitMQ gave up on after four deliveries (`sandbox.provision.dead`), fails a queued session: it moves to `failed` with the message in `failure_message`, and the browser gets `SessionStatus{FAILED}` with it. A teardown RabbitMQ gave up on (`sandbox.teardown.dead`) is logged, and `envmgr`'s `Sandbox__MaxLifetime` removes that sandbox.
+6. Ending a session that has a sandbox publishes `TeardownRequest`. While RabbitMQ is down, api tries again every 5 seconds until it's sent; if api stops first, `envmgr`'s lifetime limit is the backstop.
+
+- **Connecting.** api starts without RabbitMQ and tries to connect every 5 seconds until it can, because `RabbitMQ.Client` only recovers a connection that once worked. Then it declares all five queues and consumes `sandbox.results` and both dead-letter queues. After a drop, the client reconnects by itself.
+- **Results aren't lost.** A result that can't be handled because Postgres is down stays unacked and is tried again every 5 seconds. A message that can't be parsed is rejected and dropped, and logged.
+- **For now.** The live session on the real sandbox comes next (api#27): until then a session whose sandbox never reports `READY` stays at `CONNECTING` until it's ended.
 
 `ISandboxProvisioner` hides all of this, so `Sandbox__Mode=Fake` needs no broker.
 
@@ -199,7 +206,7 @@ Postgres via EF Core + Npgsql:
 ```
 users           (id, display_name, email?, created_at)   UNIQUE (email), stored in lower case; name-only accounts have none
 user_logins     (provider, subject, user_id, created_at)   PK (provider, subject); provider is github, google or name
-sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, tokens_used, created_at, started_at?, ended_at?)
+sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, failure_message?, tokens_used, created_at, started_at?, ended_at?)
                 UNIQUE (user_id) WHERE status IN ('queued', 'starting', 'live', 'reconnecting')
 session_events  (session_id, seq, at, kind, payload bytea)   PK (session_id, seq), append-only, deleted with its session
 scenario_progress (user_id, scenario_id, step_id, status, helper_demonstrated, updated_at)   PK (user_id, scenario_id, step_id)
@@ -217,12 +224,12 @@ api/
 ├── src/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Abstractions/            # IAuthProvider, ISandboxProvisioner
-│   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame
+│   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame, SessionStart, DeliveryOutcome
 │   │   ├── Extensions/              # ClaimsPrincipalExtensions, HttpRequestExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
 │   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
-│   │   ├── Provisioning/            # RabbitMqProvisioner, fake
+│   │   ├── Provisioning/            # RabbitMqProvisioner, WorkQueueClient, FakeProvisioner, SessionBoot
 │   │   ├── Auth/                    # SignInSetup, ExternalSignIn, Accounts, AllowedEmails, AuthCookie, NameOnlyAuthProvider
 │   │   ├── Security/                # SameOriginRule, SignInRateLimit, TrustedProxy
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
@@ -259,8 +266,8 @@ Env vars only:
 | `Auth__GitHub__ClientId` · `Auth__GitHub__ClientSecret` | The GitHub OAuth app. Required when `Auth__Methods` has `github`; api won't start without them. |
 | `Auth__Google__ClientId` · `Auth__Google__ClientSecret` | The Google OAuth client. Required when `Auth__Methods` has `google`. |
 | `Proxy__TrustedNetworks` | Networks whose `X-Forwarded-*` headers api believes, comma-separated, such as `10.42.0.0/16` for the pods on k3s. This machine is always trusted. |
-| `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
-| `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
+| `RabbitMq__Url` | The work queue in the stack, an `amqp://` or `amqps://` address with its user and password. Required with `Sandbox__Mode=Real`; api won't start without it. `envmgr`'s address comes from each `ProvisionResult`. |
+| `Sandbox__Mode` | `Real` or `Fake`. Required; api won't start with anything else. `Real` asks `envmgr` for sandboxes through RabbitMQ, and `Fake` plays them inside api. |
 | `Sandbox__FakeCapacity` | How many sessions the fake runs at once, a whole number above 0. Sessions over it wait as `queued`. Every session starts at once when it isn't set, and api won't start with anything else. |
 | `Sandbox__FakeScript` | The scripted cluster `FakeSandboxSession` plays, `steady` by default. api won't start with a name SandboxClient doesn't know. |
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |
@@ -301,7 +308,7 @@ Each version is pinned once, in `Directory.Packages.props` (Central Package Mana
 
 Set `GITHUB_PACKAGES_TOKEN` first (see [Packages](#packages)). Build with `dotnet build -c Release` and check formatting with `dotnet format --verify-no-changes`. `dotnet run --project src/KubernetesLearning.Api` serves `/healthz` on `http://localhost:5149` (set in `Properties/launchSettings.json`, used only by `dotnet run`), and the `docker build` command under [Packages](#packages) builds the image, which listens on port 8080. There are no tests yet.
 
-You don't need a sandbox. `docker compose up -d --wait` in this repo starts Postgres, RabbitMQ and Caddy: `compose.yaml` includes `platform`'s dev Compose, so clone `platform` next to this repo. It's the same stack `web` starts, and `docker compose down` stops it (`down -v` also deletes the database and the queues). `platform`'s README has the routes, `ConnectionStrings__Db` and `RabbitMq__Url`. Run api with `Sandbox__Mode=Fake`: `FakeSandboxSession` plays a scripted cluster, picked with `Sandbox__FakeScript`, and no broker is needed. Caddy serves `web` and `api` together on `http://localhost:8080`, with the same routes as production. `Real` mode comes in Milestone 2.
+You don't need a sandbox. `docker compose up -d --wait` in this repo starts Postgres, RabbitMQ and Caddy: `compose.yaml` includes `platform`'s dev Compose, so clone `platform` next to this repo. It's the same stack `web` starts, and `docker compose down` stops it (`down -v` also deletes the database and the queues). `platform`'s README has the routes, `ConnectionStrings__Db` and `RabbitMq__Url`. Run api with `Sandbox__Mode=Fake`: `FakeSandboxSession` plays a scripted cluster, picked with `Sandbox__FakeScript`, and no broker is needed. Caddy serves `web` and `api` together on `http://localhost:8080`, with the same routes as production. To try Real mode's work queue, run api with `Sandbox__Mode=Real` and `platform`'s `RabbitMq__Url`, and answer `sandbox.provision` in `envmgr`'s place; RabbitMQ's console is on `http://localhost:15672`.
 
 Signing in with a name needs no setup. To try GitHub and Google locally, put the five `Auth__*` variables in `.env.oauth`, which Git ignores, load it with `set -a; . ./.env.oauth; set +a` before `dotnet run`, and open the app on `http://localhost:8080`, because the OAuth apps send the browser back there.
 
