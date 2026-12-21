@@ -15,6 +15,7 @@ public sealed partial class SocketConnection : IDisposable
 
     private const WebSocketCloseStatus TryAgainLater = (WebSocketCloseStatus)1013;
     private static readonly TimeSpan closeTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan heartbeatInterval = TimeSpan.FromSeconds(10);
 
     private readonly WebSocket socket;
     private readonly LiveSession session;
@@ -44,6 +45,7 @@ public sealed partial class SocketConnection : IDisposable
 
         var receiving = ReceiveLoopAsync(abort.Token);
         var sending = SendLoopAsync(abort.Token);
+        using var heartbeat = time.CreateTimer(_ => SendHeartbeat(), null, heartbeatInterval, heartbeatInterval);
         if (await Task.WhenAny(receiving, sending) == receiving)
         {
             CloseNow(WebSocketCloseStatus.NormalClosure, "");
@@ -273,6 +275,13 @@ public sealed partial class SocketConnection : IDisposable
             At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
             Actor = Actor.System,
             Error = error,
+        }.ToByteArray()));
+
+    private void SendHeartbeat() =>
+        queue.Writer.TryWrite(new OutgoingFrame(0, new ServerMessage
+        {
+            At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
+            Actor = Actor.System,
         }.ToByteArray()));
 
     private ValueTask SendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
