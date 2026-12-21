@@ -7,13 +7,30 @@ using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Provisioning;
 
-public sealed partial class SessionBoot(
-    IServiceScopeFactory scopes,
-    SessionRegistry registry,
-    TimeProvider time,
-    IHostApplicationLifetime lifetime,
-    ILogger<SessionBoot> logger)
+public sealed partial class SessionBoot
 {
+    private readonly IServiceScopeFactory scopes;
+    private readonly SessionRegistry registry;
+    private readonly TimeProvider time;
+    private readonly IHostApplicationLifetime lifetime;
+    private readonly ILogger<SessionBoot> logger;
+
+    public SessionBoot(
+        IServiceScopeFactory scopes,
+        SessionRegistry registry,
+        TimeProvider time,
+        IHostApplicationLifetime lifetime,
+        ILogger<SessionBoot> logger)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        this.scopes = scopes;
+        this.registry = registry;
+        this.time = time;
+        this.lifetime = lifetime;
+        this.logger = logger;
+        registry.SandboxLost += OnSandboxLost;
+    }
+
     public async Task ResumeAsync(TimeSpan delay, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -76,6 +93,42 @@ public sealed partial class SessionBoot(
         }
     }
 
+    private void OnSandboxLost(object? sender, SandboxLostEventArgs e) => _ = FailLaterAsync(e.SessionId, e.Failure);
+
+    private async Task FailLaterAsync(Guid sessionId, string failure)
+    {
+        var stopping = lifetime.ApplicationStopping;
+        if (await Attempt.RunUntilCancelledAsync(() => FailAsync(sessionId, failure, stopping), stopping) is { } error)
+        {
+            LogFailFailed(logger, sessionId, error);
+        }
+    }
+
+    private async Task FailAsync(Guid sessionId, string failure, CancellationToken cancellationToken)
+    {
+        var text = SessionStatuses.FailureText(failure);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = time.GetUtcNow();
+        var failed = await db.Sessions
+            .Where(s => s.Id == sessionId)
+            .Where(s => s.Status == SessionState.Starting || s.Status == SessionState.Live || s.Status == SessionState.Reconnecting)
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(s => s.Status, SessionState.Failed)
+                    .SetProperty(s => s.FailureMessage, text)
+                    .SetProperty(s => s.EndedAt, now),
+                cancellationToken);
+        if (failed == 0)
+        {
+            return;
+        }
+
+        LogSessionFailed(logger, sessionId, text);
+        await scope.ServiceProvider.GetRequiredService<ISandboxProvisioner>().TeardownAsync(sessionId, cancellationToken);
+        await registry.SessionFailedAsync(sessionId, SessionStatuses.Failure(text));
+    }
+
     private async Task<SessionEntity?> FindAsync(Guid sessionId, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -85,4 +138,10 @@ public sealed partial class SessionBoot(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The sandbox of session {SessionId} failed to boot")]
     private static partial void LogBootFailed(ILogger logger, Guid sessionId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Session {SessionId} failed: {Failure}")]
+    private static partial void LogSessionFailed(ILogger logger, Guid sessionId, string failure);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not mark session {SessionId} failed")]
+    private static partial void LogFailFailed(ILogger logger, Guid sessionId, Exception exception);
 }

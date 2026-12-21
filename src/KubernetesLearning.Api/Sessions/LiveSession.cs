@@ -14,15 +14,21 @@ namespace KubernetesLearning.Api.Sessions;
 
 public sealed partial class LiveSession : IAsyncDisposable
 {
+    public static readonly TimeSpan BootLimit = TimeSpan.FromMinutes(10);
+
     private const int TerminalChunkCapacity = 256;
+    private const string SandboxGone = "Your cluster is gone, so this session can't go on. Start a new session.";
+    private const string BootTooLong = "Your cluster didn't start in time. Start a new session.";
 
     private readonly ISandboxSessionFactory sandboxes;
+    private readonly TimeProvider time;
     private readonly ILogger logger;
     private string sandboxId;
     private string? sandboxHost;
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly CancellationTokenSource stopping = new();
     private readonly TaskCompletionSource<bool> booted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<string?> lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ISandboxSession? sandbox;
     private Task pump = Task.CompletedTask;
     private ISandboxTerminal? terminal;
@@ -33,14 +39,21 @@ public sealed partial class LiveSession : IAsyncDisposable
     private SessionPhase phase;
     private uint? queuePosition;
     private StartingStep startingStep;
+    private bool clusterReady;
     private bool ended;
 
     private LiveSession(
-        SessionEntity session, SessionStatus status, EventFanout events, ISandboxSessionFactory sandboxes, ILogger logger)
+        SessionEntity session,
+        SessionStatus status,
+        EventFanout events,
+        ISandboxSessionFactory sandboxes,
+        TimeProvider time,
+        ILogger logger)
     {
         Id = session.Id;
         Events = events;
         this.sandboxes = sandboxes;
+        this.time = time;
         this.logger = logger;
         (sandboxId, sandboxHost) = SandboxOf(session);
         startedAt = session.StartedAt;
@@ -57,6 +70,8 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     public EventFanout Events { get; }
 
+    public Task<string?> Lost => lost.Task;
+
     public static async Task<LiveSession> OpenAsync(
         SessionEntity session,
         uint? queuePosition,
@@ -69,7 +84,7 @@ public sealed partial class LiveSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(session);
         var status = SessionStatuses.From(session, queuePosition);
         var events = await EventFanout.OpenAsync(session.Id, status, store, time, logger, cancellationToken);
-        var live = new LiveSession(session, status, events, sandboxes, logger);
+        var live = new LiveSession(session, status, events, sandboxes, time, logger);
         if (session.Status is SessionState.Live or SessionState.Reconnecting)
         {
             try
@@ -142,7 +157,11 @@ public sealed partial class LiveSession : IAsyncDisposable
                 (sandboxId, sandboxHost) = SandboxOf(session);
                 phase = SessionPhase.Starting;
                 await PublishStepAsync(StartingStep.Connecting, cancellationToken);
-                await AttachSandboxAsync(cancellationToken);
+                if (await Attempt.RunAsync<ArgumentException>(() => AttachSandboxAsync(cancellationToken)) is { } refused)
+                {
+                    LogSandboxRefused(logger, Id, refused);
+                    Lose(SessionStatuses.DefaultFailure);
+                }
             }
         }
         finally
@@ -150,7 +169,14 @@ public sealed partial class LiveSession : IAsyncDisposable
             lifecycle.Release();
         }
 
-        return await booted.Task.WaitAsync(cancellationToken);
+        var ready = booted.Task.WaitAsync(BootLimit, time, cancellationToken);
+        if (await Attempt.RunAsync<TimeoutException>(() => ready) is null)
+        {
+            return await ready;
+        }
+
+        Lose(BootTooLong);
+        return false;
     }
 
     public async Task GoLiveAsync(DateTimeOffset at, CancellationToken cancellationToken)
@@ -255,6 +281,7 @@ public sealed partial class LiveSession : IAsyncDisposable
         {
             ended = true;
             booted.TrySetResult(false);
+            lost.TrySetResult(null);
             await StopSandboxAsync();
             await Events.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, "The server is restarting.");
         }
@@ -283,6 +310,7 @@ public sealed partial class LiveSession : IAsyncDisposable
 
             ended = true;
             booted.TrySetResult(false);
+            lost.TrySetResult(null);
             await StopSandboxAsync();
             if (startedAt is { } at)
             {
@@ -400,7 +428,19 @@ public sealed partial class LiveSession : IAsyncDisposable
         if (await Attempt.RunUntilCancelledAsync(() => ForwardAllAsync(source, cancellationToken), cancellationToken) is { } failure)
         {
             LogPumpFailed(logger, Id, failure);
+            return;
         }
+
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            Lose(SandboxGone);
+        }
+    }
+
+    private void Lose(string failure)
+    {
+        booted.TrySetResult(false);
+        lost.TrySetResult(failure);
     }
 
     private async Task ForwardAllAsync(ISandboxSession source, CancellationToken cancellationToken)
@@ -427,6 +467,10 @@ public sealed partial class LiveSession : IAsyncDisposable
             if (failure is not null)
             {
                 LogPublishFailed(logger, Id, failure);
+            }
+            else if (clusterReady && message.BodyCase == ServerMessage.BodyOneofCase.TopologySnapshot)
+            {
+                booted.TrySetResult(true);
             }
         }
     }
@@ -481,7 +525,13 @@ public sealed partial class LiveSession : IAsyncDisposable
 
         if (cluster.Phase == ClusterPhase.Ready)
         {
-            booted.TrySetResult(true);
+            clusterReady = true;
+            return null;
+        }
+
+        if (cluster.Phase == ClusterPhase.Failed)
+        {
+            Lose(cluster.Message);
             return null;
         }
 
@@ -545,4 +595,7 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The terminal output of session {SessionId} failed")]
     private static partial void LogTerminalFailed(ILogger logger, Guid sessionId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sandbox address of session {SessionId} can't be dialed")]
+    private static partial void LogSandboxRefused(ILogger logger, Guid sessionId, Exception exception);
 }

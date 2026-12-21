@@ -18,6 +18,8 @@ public sealed class SessionRegistry(
     private readonly Dictionary<Guid, Task<LiveSession>> sessions = [];
     private bool disposed;
 
+    public event EventHandler<SandboxLostEventArgs>? SandboxLost;
+
     public async Task<LiveSession> GetOrOpenAsync(SessionEntity session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -45,6 +47,7 @@ public sealed class SessionRegistry(
                 : null;
             var live = await LiveSession.OpenAsync(session, queuePosition, sandboxes, store, time, logger, CancellationToken.None);
             opening.SetResult(live);
+            _ = ReportLossAsync(live);
             return live;
         }
         catch (Exception exception)
@@ -104,6 +107,14 @@ public sealed class SessionRegistry(
         { EndReason: { } reason } => SessionEndedAsync(sessionId, SessionStatuses.ToProto(reason)),
         _ => SessionEndedAsync(sessionId, SessionEndReason.Unspecified),
     };
+
+    private async Task ReportLossAsync(LiveSession live)
+    {
+        if (await live.Lost is { } failure)
+        {
+            SandboxLost?.Invoke(this, new SandboxLostEventArgs(live.Id, failure));
+        }
+    }
 
     private async Task FinishAsync(Guid sessionId, Func<LiveSession, Task> finish)
     {
