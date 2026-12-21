@@ -22,6 +22,7 @@ public sealed partial class LiveSession : IAsyncDisposable
     private readonly string? sandboxHost;
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly CancellationTokenSource stopping = new();
+    private readonly TaskCompletionSource<bool> booted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ISandboxSession? sandbox;
     private Task pump = Task.CompletedTask;
     private ISandboxTerminal? terminal;
@@ -29,9 +30,13 @@ public sealed partial class LiveSession : IAsyncDisposable
     private uint terminalCols;
     private uint terminalRows;
     private DateTimeOffset? startedAt;
+    private SessionPhase phase;
+    private uint? queuePosition;
+    private StartingStep startingStep;
     private bool ended;
 
-    private LiveSession(SessionEntity session, EventFanout events, ISandboxSessionFactory sandboxes, ILogger logger)
+    private LiveSession(
+        SessionEntity session, SessionStatus status, EventFanout events, ISandboxSessionFactory sandboxes, ILogger logger)
     {
         Id = session.Id;
         Events = events;
@@ -40,6 +45,13 @@ public sealed partial class LiveSession : IAsyncDisposable
         sandboxId = session.SandboxId ?? $"fake-{session.Id:N}";
         sandboxHost = session.SandboxHost;
         startedAt = session.StartedAt;
+        phase = status.Phase is SessionPhase.Queued or SessionPhase.Starting ? status.Phase : SessionPhase.Live;
+        queuePosition = status.HasQueuePosition ? status.QueuePosition : null;
+        startingStep = status.StartingStep;
+        if (phase == SessionPhase.Live)
+        {
+            booted.TrySetResult(true);
+        }
     }
 
     public Guid Id { get; }
@@ -48,6 +60,7 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     public static async Task<LiveSession> OpenAsync(
         SessionEntity session,
+        uint? queuePosition,
         ISandboxSessionFactory sandboxes,
         EventStore store,
         TimeProvider time,
@@ -55,8 +68,9 @@ public sealed partial class LiveSession : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var events = await EventFanout.OpenAsync(session.Id, SessionStatuses.From(session), store, time, logger, cancellationToken);
-        var live = new LiveSession(session, events, sandboxes, logger);
+        var status = SessionStatuses.From(session, queuePosition);
+        var events = await EventFanout.OpenAsync(session.Id, status, store, time, logger, cancellationToken);
+        var live = new LiveSession(session, status, events, sandboxes, logger);
         if (session.Status is SessionState.Live or SessionState.Reconnecting)
         {
             try
@@ -73,19 +87,89 @@ public sealed partial class LiveSession : IAsyncDisposable
         return live;
     }
 
+    public async Task QueuedAsync(uint position, CancellationToken cancellationToken)
+    {
+        await lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            if (ended || phase != SessionPhase.Queued || queuePosition == position)
+            {
+                return;
+            }
+
+            if (await TryPublishAsync(StatusMessage(SessionStatuses.Queued(position)), cancellationToken))
+            {
+                queuePosition = position;
+            }
+        }
+        finally
+        {
+            lifecycle.Release();
+        }
+    }
+
+    public async Task StartingAsync(CancellationToken cancellationToken)
+    {
+        await lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            if (ended || phase != SessionPhase.Queued)
+            {
+                return;
+            }
+
+            phase = SessionPhase.Starting;
+            await PublishStepAsync(StartingStep.WaitingForSandbox, cancellationToken);
+        }
+        finally
+        {
+            lifecycle.Release();
+        }
+    }
+
+    public async Task<bool> BootAsync(CancellationToken cancellationToken)
+    {
+        await lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            if (ended)
+            {
+                return false;
+            }
+
+            if (sandbox is null)
+            {
+                phase = SessionPhase.Starting;
+                await PublishStepAsync(StartingStep.Connecting, cancellationToken);
+                await AttachSandboxAsync(cancellationToken);
+            }
+        }
+        finally
+        {
+            lifecycle.Release();
+        }
+
+        return await booted.Task.WaitAsync(cancellationToken);
+    }
+
     public async Task GoLiveAsync(DateTimeOffset at, CancellationToken cancellationToken)
     {
         await lifecycle.WaitAsync(cancellationToken);
         try
         {
-            if (ended || sandbox is not null)
+            if (ended || phase == SessionPhase.Live)
             {
                 return;
             }
 
+            phase = SessionPhase.Live;
+            booted.TrySetResult(true);
             startedAt = at;
             await Events.PublishAsync(StatusMessage(LiveStatus()), cancellationToken);
-            await AttachSandboxAsync(cancellationToken);
+            if (sandbox is null)
+            {
+                await AttachSandboxAsync(cancellationToken);
+            }
         }
         finally
         {
@@ -166,6 +250,7 @@ public sealed partial class LiveSession : IAsyncDisposable
             }
 
             ended = true;
+            booted.TrySetResult(false);
             await StopSandboxAsync();
             var status = new SessionStatus { Phase = SessionPhase.Ended, EndReason = reason };
             if (startedAt is { } at)
@@ -196,6 +281,7 @@ public sealed partial class LiveSession : IAsyncDisposable
         try
         {
             ended = true;
+            booted.TrySetResult(false);
             await StopSandboxAsync();
             await Events.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, "The server is restarting.");
         }
@@ -236,6 +322,7 @@ public sealed partial class LiveSession : IAsyncDisposable
     private Error? TerminalRefusal() => Volatile.Read(ref sandbox) switch
     {
         null => Unavailable("The terminal opens when the session is live."),
+        _ when phase != SessionPhase.Live => Unavailable("The terminal opens when the session is live."),
         { Link: SandboxLink.Reconnecting } => Unavailable("The link to the sandbox is reconnecting."),
         _ => null,
     };
@@ -333,11 +420,33 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    private static ServerMessage? ToServerMessage(HarnessFrame frame)
+    private async Task PublishStepAsync(StartingStep step, CancellationToken cancellationToken)
+    {
+        if (await TryPublishAsync(StatusMessage(SessionStatuses.Starting(step)), cancellationToken))
+        {
+            startingStep = step;
+        }
+    }
+
+    private async Task<bool> TryPublishAsync(ServerMessage message, CancellationToken cancellationToken)
+    {
+        if (await Attempt.RunAsync(
+            () => Events.PublishAsync(message, cancellationToken), error => error is not OperationCanceledException) is not { } failure)
+        {
+            return true;
+        }
+
+        LogPublishFailed(logger, Id, failure);
+        return false;
+    }
+
+    private ServerMessage? ToServerMessage(HarnessFrame frame)
     {
         var message = new ServerMessage { Actor = Actor.System };
         switch (frame.BodyCase)
         {
+            case HarnessFrame.BodyOneofCase.ClusterStatus:
+                return StartingMessage(frame.ClusterStatus);
             case HarnessFrame.BodyOneofCase.Snapshot:
                 message.TopologySnapshot = frame.Snapshot;
                 return message;
@@ -352,8 +461,35 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
+    private ServerMessage? StartingMessage(ClusterStatus cluster)
+    {
+        if (booted.Task.IsCompleted)
+        {
+            return null;
+        }
+
+        if (cluster.Phase == ClusterPhase.Ready)
+        {
+            booted.TrySetResult(true);
+            return null;
+        }
+
+        if (SessionStatuses.StepOf(cluster.Phase) is not { } step || step == startingStep)
+        {
+            return null;
+        }
+
+        startingStep = step;
+        return StatusMessage(SessionStatuses.Starting(step));
+    }
+
     private void OnLinkChanged(object? sender, LinkChangedEventArgs e)
     {
+        if (!booted.Task.IsCompleted)
+        {
+            return;
+        }
+
         var status = LiveStatus();
         if (e.Link == SandboxLink.Reconnecting)
         {

@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions, the session socket and the event log work on a fake sandbox; scenarios are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox; scenarios are still to come, and there are no tests yet.
 
 ---
 
@@ -97,7 +97,13 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
 - `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
 
-`ISandboxProvisioner` gets the sandbox. With `Sandbox__Mode=Fake`, `FakeProvisioner` marks a new session `starting` at once and `live` about two seconds later, and at startup it finishes sessions a restart left half-started. `Real` mode, through RabbitMQ to `envmgr`, comes in Milestone 2.
+`ISandboxProvisioner` gets the sandbox. With `Sandbox__Mode=Fake`, `FakeProvisioner` plays a queue and a boot:
+
+- **The queue.** At most `Sandbox__FakeCapacity` sessions are `starting`, `live` or `reconnecting` at once; with no capacity set, every session starts at once. A session over it stays `queued`, and its `SessionStatus` carries `queue_position`, the number of `queued` sessions created before it, counted in Postgres. When a session ends, queued or not, the oldest queued sessions start until the capacity is full again, and every queued session whose place changed gets a new `SessionStatus{QUEUED}`.
+- **The boot.** A session that starts gets `SessionStatus{STARTING}` with `WAITING_FOR_SANDBOX`. About two seconds later its `LiveSession` opens a `FakeSandboxSession` and sends `CONNECTING`, and each `ClusterStatus` the fake sends during its boot (about six seconds) becomes a step: `BOOTING` is `CREATING_NODES`, `NODES_UP` is `STARTING_CONTROL_PLANE`, and `CONTROL_PLANE_READY` is `JOINING_WORKERS`. At `READY` the session goes `live`, with the cluster's first snapshot already sent.
+- **After a restart.** Sessions a restart left `starting` boot again, and queued sessions start as the capacity allows.
+
+`Real` mode, through RabbitMQ to `envmgr`, comes in Milestone 2.
 
 ## WebSocket
 
@@ -116,7 +122,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - **Upgrade.** `Origin`, when there is one, must be this host, or the upgrade gets 403. Browsers always send it, so another site's page can't use our cookie. Without a valid sign-in cookie, the upgrade gets 401. A signed-in user who isn't the session's owner is accepted and closed at once with **1008**, because a browser can't read the status of a refused upgrade.
 - **First message.** Every socket starts with the session's current `SessionStatus`, with `seq` 0.
 - **`seq`.** Messages for the session get its next `seq`, from 1, and every open socket of the session gets the same messages in the same order. A message with `seq` 0 is for that socket only and isn't part of the sequence: the first status, and replies such as `Error`. `seq` carries on from the event log when api restarts.
-- **Going live.** A socket can connect while the session is starting. When it goes live, the sockets get `SessionStatus{LIVE}`, and `SessionRegistry` gives the session a `LiveSession` with a `FakeSandboxSession`. A session that is already live gets its `LiveSession` from its first socket.
+- **Queued and starting.** A socket can connect while the session is queued or starting; its first status has the session's place in the queue or its current step, and the changes after that come as numbered `SessionStatus` messages. `SessionRegistry` gives a session its `LiveSession` when its boot reaches `CONNECTING`, or earlier from its first socket, and the sandbox stays attached when it goes live. A session that is already live gets its `LiveSession` from its first socket.
 - **What streams.** `LiveSession` turns the sandbox's snapshots, diffs and cluster events into `TopologySnapshot`, `TopologyDiff` and `ClusterEvent` with actor `SYSTEM`, link changes into `SessionStatus{RECONNECTING}` or `SessionStatus{LIVE}`, and the terminal's output into `TerminalOutput` with actor `LEARNER`.
 - **The terminal.** A session has one shell, on the workstation, shared by every socket. The first `TerminalResize` after the session goes live opens it at that size, and later ones resize it. `TerminalInput` goes to it as the browser sent it. `EventFanout` collects the shell's output for 50 ms, or up to 32 KiB, and stores and sends it as one `TerminalOutput`, so typing doesn't mean a database row per keystroke. When the shell exits, such as after `exit`, the next input or resize opens a new one at the last size. On the fake, the shell answers a few commands (`help` lists them) and says it's a fake for the rest.
 - **Terminal refusals.** Input and resizes get `Error{UNAVAILABLE}`, retryable, while the session isn't live yet or is reconnecting, and input before the first resize gets `Error{NOT_FOUND}`. A refusal from the sandbox, such as a bad size, is passed on as it came.
@@ -255,6 +261,7 @@ Env vars only:
 | `Proxy__TrustedNetworks` | Networks whose `X-Forwarded-*` headers api believes, comma-separated, such as `10.42.0.0/16` for the pods on k3s. This machine is always trusted. |
 | `RabbitMq__Url` | The work queue in the stack. `envmgr`'s address comes from each `ProvisionResult`. |
 | `Sandbox__Mode` | `Real` or `Fake`. Required; only `Fake` works until Milestone 2, and api won't start with anything else. |
+| `Sandbox__FakeCapacity` | How many sessions the fake runs at once, a whole number above 0. Sessions over it wait as `queued`. Every session starts at once when it isn't set, and api won't start with anything else. |
 | `Sandbox__FakeScript` | The scripted cluster `FakeSandboxSession` plays, `steady` by default. api won't start with a name SandboxClient doesn't know. |
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |
 | `Agent__TokenBudget` | Per-session token cap |
