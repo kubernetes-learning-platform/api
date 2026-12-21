@@ -1,20 +1,16 @@
-using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Sessions;
+using KubernetesLearning.V1;
 using Microsoft.EntityFrameworkCore;
-using SessionEntity = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Provisioning;
 
-public sealed partial class FakeProvisioner(
+public sealed class FakeProvisioner(
     IServiceScopeFactory scopes,
     SessionRegistry registry,
-    QueuePositions positions,
-    FakeQueueSettings settings,
-    TimeProvider time,
-    IHostApplicationLifetime lifetime,
-    ILogger<FakeProvisioner> logger) : ISandboxProvisioner, IHostedService, IDisposable
+    SessionBoot boot,
+    FakeQueueSettings settings) : ISandboxProvisioner, IHostedService, IDisposable
 {
     public static readonly TimeSpan StartDelay = TimeSpan.FromSeconds(2);
 
@@ -22,25 +18,17 @@ public sealed partial class FakeProvisioner(
 
     async Task IHostedService.StartAsync(CancellationToken cancellationToken)
     {
-        await using (var scope = scopes.CreateAsyncScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var starting = await db.Sessions.AsNoTracking()
-                .Where(s => s.Status == SessionState.Starting)
-                .Select(s => s.Id)
-                .ToListAsync(cancellationToken);
-            foreach (var sessionId in starting)
-            {
-                _ = BootLaterAsync(sessionId);
-            }
-        }
-
+        await boot.ResumeAsync(StartDelay, cancellationToken);
         await AdmitAsync(cancellationToken);
     }
 
     Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StartAsync(Guid sessionId, CancellationToken cancellationToken) => AdmitAsync(cancellationToken);
+    public async Task<Error?> StartAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        await AdmitAsync(cancellationToken);
+        return null;
+    }
 
     public Task TeardownAsync(Guid sessionId, CancellationToken cancellationToken) => AdmitAsync(cancellationToken);
 
@@ -54,14 +42,10 @@ public sealed partial class FakeProvisioner(
             foreach (var sessionId in await AdmitFreeAsync(cancellationToken))
             {
                 await registry.SessionStartingAsync(sessionId, cancellationToken);
-                _ = BootLaterAsync(sessionId);
+                boot.Start(sessionId, StartDelay);
             }
 
-            var waiting = await positions.InOrderAsync(cancellationToken);
-            for (var position = 0; position < waiting.Count; position++)
-            {
-                await registry.SessionQueuedAsync(waiting[position], (uint)position, cancellationToken);
-            }
+            await registry.SendQueuePositionsAsync(cancellationToken);
         }
         finally
         {
@@ -97,7 +81,9 @@ public sealed partial class FakeProvisioner(
             .ToListAsync(cancellationToken);
         foreach (var sessionId in next)
         {
-            var (moved, _) = await MoveAsync(sessionId, SessionState.Queued, SessionState.Starting, cancellationToken);
+            var moved = await db.Sessions
+                .Where(s => s.Id == sessionId && s.Status == SessionState.Queued)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.Status, SessionState.Starting), cancellationToken);
             if (moved > 0)
             {
                 admitted.Add(sessionId);
@@ -106,68 +92,4 @@ public sealed partial class FakeProvisioner(
 
         return admitted;
     }
-
-    private async Task BootLaterAsync(Guid sessionId)
-    {
-        var stopping = lifetime.ApplicationStopping;
-        if (await Attempt.RunUntilCancelledAsync(() => BootAsync(sessionId, stopping), stopping) is { } failure)
-        {
-            LogBootFailed(logger, sessionId, failure);
-        }
-    }
-
-    private async Task BootAsync(Guid sessionId, CancellationToken cancellationToken)
-    {
-        await Task.Delay(StartDelay, time, cancellationToken);
-        if (await FindAsync(sessionId, cancellationToken) is not { Status: SessionState.Starting } session)
-        {
-            return;
-        }
-
-        var live = await registry.GetOrOpenAsync(session, cancellationToken);
-        var current = await FindAsync(sessionId, cancellationToken);
-        if (current is not { Status: SessionState.Starting })
-        {
-            await registry.SessionEndedAsync(
-                sessionId, current?.EndReason is { } reason ? SessionStatuses.ToProto(reason) : V1.SessionEndReason.Unspecified);
-            return;
-        }
-
-        if (!await live.BootAsync(cancellationToken))
-        {
-            return;
-        }
-
-        var (moved, at) = await MoveAsync(sessionId, SessionState.Starting, SessionState.Live, cancellationToken);
-        if (moved > 0)
-        {
-            await registry.SessionWentLiveAsync(sessionId, at, cancellationToken);
-        }
-    }
-
-    private async Task<SessionEntity?> FindAsync(Guid sessionId, CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        return await db.Sessions.AsNoTracking().SingleOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
-    }
-
-    private async Task<(int Moved, DateTimeOffset At)> MoveAsync(
-        Guid sessionId, SessionState from, SessionState to, CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var now = time.GetUtcNow();
-        var moved = await db.Sessions
-            .Where(s => s.Id == sessionId && s.Status == from)
-            .ExecuteUpdateAsync(
-                set => set
-                    .SetProperty(s => s.Status, to)
-                    .SetProperty(s => s.StartedAt, s => to == SessionState.Live ? now : s.StartedAt),
-                cancellationToken);
-        return (moved, now);
-    }
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "Fake sandbox for session {SessionId} failed to boot")]
-    private static partial void LogBootFailed(ILogger logger, Guid sessionId, Exception exception);
 }

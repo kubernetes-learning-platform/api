@@ -18,8 +18,8 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     private readonly ISandboxSessionFactory sandboxes;
     private readonly ILogger logger;
-    private readonly string sandboxId;
-    private readonly string? sandboxHost;
+    private string sandboxId;
+    private string? sandboxHost;
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly CancellationTokenSource stopping = new();
     private readonly TaskCompletionSource<bool> booted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -42,8 +42,7 @@ public sealed partial class LiveSession : IAsyncDisposable
         Events = events;
         this.sandboxes = sandboxes;
         this.logger = logger;
-        sandboxId = session.SandboxId ?? $"fake-{session.Id:N}";
-        sandboxHost = session.SandboxHost;
+        (sandboxId, sandboxHost) = SandboxOf(session);
         startedAt = session.StartedAt;
         phase = status.Phase is SessionPhase.Queued or SessionPhase.Starting ? status.Phase : SessionPhase.Live;
         queuePosition = status.HasQueuePosition ? status.QueuePosition : null;
@@ -127,8 +126,9 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    public async Task<bool> BootAsync(CancellationToken cancellationToken)
+    public async Task<bool> BootAsync(SessionEntity session, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(session);
         await lifecycle.WaitAsync(cancellationToken);
         try
         {
@@ -139,6 +139,7 @@ public sealed partial class LiveSession : IAsyncDisposable
 
             if (sandbox is null)
             {
+                (sandboxId, sandboxHost) = SandboxOf(session);
                 phase = SessionPhase.Starting;
                 await PublishStepAsync(StartingStep.Connecting, cancellationToken);
                 await AttachSandboxAsync(cancellationToken);
@@ -239,41 +240,13 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    public async Task EndAsync(SessionEndReason reason)
-    {
-        await lifecycle.WaitAsync(CancellationToken.None);
-        try
-        {
-            if (ended)
-            {
-                return;
-            }
+    public Task EndAsync(SessionEndReason reason) => FinishAsync(
+        new SessionStatus { Phase = SessionPhase.Ended, EndReason = reason },
+        reason == SessionEndReason.Learner ? Actor.Learner : Actor.System,
+        "The session has ended.");
 
-            ended = true;
-            booted.TrySetResult(false);
-            await StopSandboxAsync();
-            var status = new SessionStatus { Phase = SessionPhase.Ended, EndReason = reason };
-            if (startedAt is { } at)
-            {
-                status.StartedAt = Timestamp.FromDateTimeOffset(at);
-            }
-
-            var message = StatusMessage(status);
-            message.Actor = reason == SessionEndReason.Learner ? Actor.Learner : Actor.System;
-            try
-            {
-                await Events.PublishAsync(message, CancellationToken.None);
-            }
-            finally
-            {
-                await Events.CloseAsync(WebSocketCloseStatus.NormalClosure, "The session has ended.");
-            }
-        }
-        finally
-        {
-            lifecycle.Release();
-        }
-    }
+    public Task FailAsync(Error failure) => FinishAsync(
+        new SessionStatus { Phase = SessionPhase.Failed, Failure = failure }, Actor.System, "The session has failed.");
 
     public async ValueTask DisposeAsync()
     {
@@ -293,6 +266,44 @@ public sealed partial class LiveSession : IAsyncDisposable
         Events.Dispose();
         stopping.Dispose();
         lifecycle.Dispose();
+    }
+
+    private static (string Id, string? Host) SandboxOf(SessionEntity session) =>
+        (session.SandboxId ?? $"fake-{session.Id:N}", session.SandboxHost);
+
+    private async Task FinishAsync(SessionStatus status, Actor actor, string closeReason)
+    {
+        await lifecycle.WaitAsync(CancellationToken.None);
+        try
+        {
+            if (ended)
+            {
+                return;
+            }
+
+            ended = true;
+            booted.TrySetResult(false);
+            await StopSandboxAsync();
+            if (startedAt is { } at)
+            {
+                status.StartedAt = Timestamp.FromDateTimeOffset(at);
+            }
+
+            var message = StatusMessage(status);
+            message.Actor = actor;
+            try
+            {
+                await Events.PublishAsync(message, CancellationToken.None);
+            }
+            finally
+            {
+                await Events.CloseAsync(WebSocketCloseStatus.NormalClosure, closeReason);
+            }
+        }
+        finally
+        {
+            lifecycle.Release();
+        }
     }
 
     private async Task AttachSandboxAsync(CancellationToken cancellationToken)

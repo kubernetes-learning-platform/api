@@ -2,14 +2,22 @@ using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Provisioning;
+using KubernetesLearning.V1;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Session = KubernetesLearning.Api.Persistence.Entities.Session;
 
 namespace KubernetesLearning.Api.Sessions;
 
 public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisioner, SessionRegistry registry, TimeProvider time)
 {
-    public async Task<Session?> StartAsync(Guid userId, CancellationToken cancellationToken)
+    private static readonly Error secondActiveSession = new()
+    {
+        Code = ErrorCode.Conflict,
+        Message = "You already have an active session. End it first.",
+    };
+
+    public async Task<SessionStart> StartAsync(Guid userId, CancellationToken cancellationToken)
     {
         var session = new Session
         {
@@ -22,12 +30,19 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
 
         if (await Attempt.RunAsync(() => db.SaveChangesAsync(cancellationToken), IsSecondActiveSession) is not null)
         {
-            return null;
+            return new SessionStart(null, secondActiveSession);
         }
 
-        await provisioner.StartAsync(session.Id, cancellationToken);
+        if (await provisioner.StartAsync(session.Id, cancellationToken) is { } refusal)
+        {
+            await db.Sessions
+                .Where(s => s.Id == session.Id && s.Status == SessionState.Queued)
+                .ExecuteDeleteAsync(CancellationToken.None);
+            return new SessionStart(null, refusal);
+        }
+
         await db.Entry(session).ReloadAsync(cancellationToken);
-        return session;
+        return new SessionStart(session, null);
     }
 
     public Task<List<Session>> ListAsync(Guid userId, CancellationToken cancellationToken) =>

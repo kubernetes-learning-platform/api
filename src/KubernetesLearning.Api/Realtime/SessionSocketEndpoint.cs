@@ -63,7 +63,7 @@ public static class SessionSocketEndpoint
         var current = await FindAsync(db, id, session.UserId, cancellationToken);
         if (current is null || !SessionStatuses.IsActive(current.Status))
         {
-            await registry.SessionEndedAsync(id, current?.EndReason is { } reason ? SessionStatuses.ToProto(reason) : SessionEndReason.Unspecified);
+            await registry.SessionClosedAsync(id, current);
             await SendEndedAsync(socket, current ?? session, time, cancellationToken);
             return;
         }

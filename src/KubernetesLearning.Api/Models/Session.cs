@@ -18,6 +18,8 @@ public sealed class Session
 
     public EndReason? EndReason { get; set; }
 
+    public string? FailureMessage { get; set; }
+
     public int TokensUsed { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

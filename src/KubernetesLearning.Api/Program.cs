@@ -27,14 +27,22 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connect
 builder.Services.AddProtoJsonControllers();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db");
 
+builder.Services.AddSingleton(TimeProvider.System);
 var sandboxMode = builder.Configuration["Sandbox:Mode"];
-if (!string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
+if (string.Equals(sandboxMode, "Fake", StringComparison.OrdinalIgnoreCase))
 {
-    throw new InvalidOperationException($"Sandbox__Mode must be Fake for now, not '{sandboxMode}'.");
+    builder.Services.AddFakeProvisioner(builder.Configuration);
+}
+else if (string.Equals(sandboxMode, "Real", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddRabbitMqProvisioner(builder.Configuration);
+}
+else
+{
+    throw new InvalidOperationException($"Sandbox__Mode must be Fake or Real, not '{sandboxMode}'.");
 }
 
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddFakeProvisioner(builder.Configuration);
+builder.Services.AddSingleton<SessionBoot>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddSandboxClient(builder.Configuration);
 builder.Services.AddSingleton<EventStore>();

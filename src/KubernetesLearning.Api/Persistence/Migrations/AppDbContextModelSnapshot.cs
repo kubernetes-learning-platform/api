@@ -42,6 +42,11 @@ namespace KubernetesLearning.Api.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("ended_at");
 
+                    b.Property<string>("FailureMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("failure_message");
+
                     b.Property<string>("RepoUrl")
                         .HasMaxLength(2048)
                         .HasColumnType("character varying(2048)")

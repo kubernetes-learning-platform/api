@@ -83,7 +83,29 @@ public sealed class SessionRegistry(
         }
     }
 
-    public async Task SessionEndedAsync(Guid sessionId, SessionEndReason reason)
+    public async Task SendQueuePositionsAsync(CancellationToken cancellationToken)
+    {
+        var waiting = await positions.InOrderAsync(cancellationToken);
+        for (var position = 0; position < waiting.Count; position++)
+        {
+            await SessionQueuedAsync(waiting[position], (uint)position, cancellationToken);
+        }
+    }
+
+    public Task SessionEndedAsync(Guid sessionId, SessionEndReason reason) =>
+        FinishAsync(sessionId, live => live.EndAsync(reason));
+
+    public Task SessionFailedAsync(Guid sessionId, Error failure) =>
+        FinishAsync(sessionId, live => live.FailAsync(failure));
+
+    public Task SessionClosedAsync(Guid sessionId, SessionEntity? current) => current switch
+    {
+        { Status: SessionState.Failed } failed => SessionFailedAsync(sessionId, SessionStatuses.Failure(failed.FailureMessage)),
+        { EndReason: { } reason } => SessionEndedAsync(sessionId, SessionStatuses.ToProto(reason)),
+        _ => SessionEndedAsync(sessionId, SessionEndReason.Unspecified),
+    };
+
+    private async Task FinishAsync(Guid sessionId, Func<LiveSession, Task> finish)
     {
         Task<LiveSession>? opening;
         lock (gate)
@@ -101,7 +123,7 @@ public sealed class SessionRegistry(
 
         try
         {
-            await live.EndAsync(reason);
+            await finish(live);
         }
         finally
         {

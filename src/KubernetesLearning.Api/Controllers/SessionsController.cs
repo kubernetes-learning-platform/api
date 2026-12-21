@@ -15,7 +15,7 @@ namespace KubernetesLearning.Api.Controllers;
 [Route("api/sessions")]
 public sealed class SessionsController(SessionService sessions) : ControllerBase
 {
-    [EndpointSummary("Starts a session, or answers 409 while another one is active.")]
+    [EndpointSummary("Starts a session, or answers 409 while another one is active and 503 while sandboxes can't be asked for.")]
     [HttpPost]
     public async Task<IActionResult> Start(
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateSessionRequest? request,
@@ -26,14 +26,15 @@ public sealed class SessionsController(SessionService sessions) : ControllerBase
             return ApiErrors.Result(StatusCodes.Status404NotFound, ErrorCode.NotFound, "That scenario doesn't exist.");
         }
 
-        var session = await sessions.StartAsync(CurrentUserId, cancellationToken);
-        if (session is null)
+        return await sessions.StartAsync(CurrentUserId, cancellationToken) switch
         {
-            return ApiErrors.Result(
-                StatusCodes.Status409Conflict, ErrorCode.Conflict, "You already have an active session. End it first.");
-        }
-
-        return CreatedAtAction(nameof(Get), new { id = session.Id }, ToMessage(session));
+            { Session: { } session } => CreatedAtAction(nameof(Get), new { id = session.Id }, ToMessage(session)),
+            { Refusal: { Code: ErrorCode.Conflict } refusal } =>
+                ApiErrors.Result(StatusCodes.Status409Conflict, refusal.Code, refusal.Message, refusal.Retryable),
+            { Refusal: { } refusal } =>
+                ApiErrors.Result(StatusCodes.Status503ServiceUnavailable, refusal.Code, refusal.Message, refusal.Retryable),
+            _ => throw new InvalidOperationException("A session start returned neither a session nor a refusal."),
+        };
     }
 
     [EndpointSummary("This account's sessions, newest first.")]
