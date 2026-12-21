@@ -60,6 +60,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             session.Property(s => s.TokensUsed).HasColumnName("tokens_used");
             session.Property(s => s.CreatedAt).HasColumnName("created_at");
             session.Property(s => s.StartedAt).HasColumnName("started_at");
+            session.Property(s => s.LastInputAt).HasColumnName("last_input_at");
             session.Property(s => s.EndedAt).HasColumnName("ended_at");
 
             session.HasOne<User>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);

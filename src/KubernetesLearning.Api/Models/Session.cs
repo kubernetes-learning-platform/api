@@ -26,5 +26,7 @@ public sealed class Session
 
     public DateTimeOffset? StartedAt { get; set; }
 
+    public DateTimeOffset? LastInputAt { get; set; }
+
     public DateTimeOffset? EndedAt { get; set; }
 }

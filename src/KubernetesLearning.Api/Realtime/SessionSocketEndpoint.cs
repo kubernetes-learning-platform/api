@@ -24,6 +24,7 @@ public static class SessionSocketEndpoint
         Guid id,
         AppDbContext db,
         SessionRegistry registry,
+        SessionActivity activity,
         TimeProvider time,
         IHostApplicationLifetime lifetime,
         ILogger<SocketConnection> logger)
@@ -68,7 +69,7 @@ public static class SessionSocketEndpoint
             return;
         }
 
-        using var connection = new SocketConnection(socket, live, time, logger);
+        using var connection = new SocketConnection(socket, live, activity, time, logger);
         await connection.RunAsync(lifetime.ApplicationStopping, cancellationToken);
     }
 
