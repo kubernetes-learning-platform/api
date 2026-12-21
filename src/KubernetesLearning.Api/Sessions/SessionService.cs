@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using KubernetesLearning.Api.Errors;
 using KubernetesLearning.Api.Persistence;
 using KubernetesLearning.Api.Persistence.Entities;
@@ -57,25 +58,39 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
 
     public async Task<Session?> EndAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken)
     {
+        await EndWhereAsync(sessionId, s => s.UserId == userId, EndReason.Learner, cancellationToken);
+        return await FindAsync(userId, sessionId, cancellationToken);
+    }
+
+    public Task<bool> EndIdleAsync(Guid sessionId, DateTimeOffset quietSince, CancellationToken cancellationToken) =>
+        EndWhereAsync(sessionId, s => (s.LastInputAt ?? s.StartedAt) < quietSince, EndReason.Idle, cancellationToken);
+
+    public Task<bool> EndExpiredAsync(Guid sessionId, DateTimeOffset startedBefore, CancellationToken cancellationToken) =>
+        EndWhereAsync(sessionId, s => s.StartedAt < startedBefore, EndReason.MaxLifetime, cancellationToken);
+
+    private async Task<bool> EndWhereAsync(
+        Guid sessionId, Expression<Func<Session, bool>> condition, EndReason reason, CancellationToken cancellationToken)
+    {
         var now = time.GetUtcNow();
         var ended = await db.Sessions
-            .Where(s => s.Id == sessionId && s.UserId == userId)
+            .Where(s => s.Id == sessionId)
             .Where(s => s.Status == SessionState.Queued || s.Status == SessionState.Starting
                 || s.Status == SessionState.Live || s.Status == SessionState.Reconnecting)
+            .Where(condition)
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(s => s.Status, SessionState.Ended)
-                    .SetProperty(s => s.EndReason, EndReason.Learner)
+                    .SetProperty(s => s.EndReason, reason)
                     .SetProperty(s => s.EndedAt, now),
                 cancellationToken);
-
-        if (ended > 0)
+        if (ended == 0)
         {
-            await provisioner.TeardownAsync(sessionId, cancellationToken);
-            await registry.SessionEndedAsync(sessionId, V1.SessionEndReason.Learner);
+            return false;
         }
 
-        return await FindAsync(userId, sessionId, cancellationToken);
+        await provisioner.TeardownAsync(sessionId, cancellationToken);
+        await registry.SessionEndedAsync(sessionId, SessionStatuses.ToProto(reason));
+        return true;
     }
 
     private static bool IsSecondActiveSession(Exception failure) => failure is DbUpdateException

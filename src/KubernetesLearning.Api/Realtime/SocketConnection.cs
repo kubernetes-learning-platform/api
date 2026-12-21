@@ -18,6 +18,7 @@ public sealed partial class SocketConnection : IDisposable
 
     private readonly WebSocket socket;
     private readonly LiveSession session;
+    private readonly SessionActivity activity;
     private readonly TimeProvider time;
     private readonly ILogger logger;
     private readonly Channel<OutgoingFrame> queue = Channel.CreateBounded<OutgoingFrame>(
@@ -27,10 +28,11 @@ public sealed partial class SocketConnection : IDisposable
     private WebSocketCloseStatus? closeStatus;
     private string closeReason = "";
 
-    public SocketConnection(WebSocket socket, LiveSession session, TimeProvider time, ILogger logger)
+    public SocketConnection(WebSocket socket, LiveSession session, SessionActivity activity, TimeProvider time, ILogger logger)
     {
         this.socket = socket;
         this.session = session;
+        this.activity = activity;
         this.time = time;
         this.logger = logger;
     }
@@ -242,6 +244,7 @@ public sealed partial class SocketConnection : IDisposable
                 Enqueue(new OutgoingFrame(0, ReadOnlyMemory<byte>.Empty, message.Resync.AfterSeq));
                 return;
             case ClientMessage.BodyOneofCase.TerminalInput:
+                activity.InputReceived(session.Id);
                 await ForwardAsync(() => session.WriteTerminalAsync(message.TerminalInput.Data, cancellationToken));
                 return;
             case ClientMessage.BodyOneofCase.TerminalResize:

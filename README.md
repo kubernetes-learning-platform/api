@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, which has no terminal until sandbox#29; scenarios are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox, and sessions end on their own when idle or past their lifetime. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, which has no terminal until sandbox#29; scenarios are still to come, and there are no tests yet.
 
 ---
 
@@ -96,6 +96,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - A user has at most one active session (`queued`, `starting`, `live` or `reconnecting`), enforced by a partial unique index, so even simultaneous starts get one session. Another start returns 409 with `Error{CONFLICT}`. In Real mode, a start that RabbitMQ doesn't take returns 503 with `Error{UNAVAILABLE}`, retryable, and stores nothing.
 - `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
 - `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
+- **Sessions end on their own.** `IdleReaper` checks every 30 seconds. A live session with no `TerminalInput` for `Session__IdleMinutes` (30 by default) ends with end reason `idle`, and one live for longer than `Session__MaxLifetime` (3 hours by default) ends with `max_lifetime`. Both clocks start when the session goes live; input counts even when it's refused, such as while reconnecting. The last input is saved as `last_input_at`, so a restart doesn't reset the idle clock. Every end, by the learner or on its own, tears the sandbox down.
 
 `ISandboxProvisioner` gets the sandbox. With `Sandbox__Mode=Fake`, `FakeProvisioner` plays a queue and a boot:
 
@@ -136,7 +137,7 @@ With `Sandbox__Mode=Real`, `RabbitMqProvisioner` asks `envmgr` for the sandbox t
 - **When the log can't be written.** That message isn't sent and doesn't use a `seq`, so the log and the sockets never have a gap. Once writes work again, `LiveSession` asks the sandbox for a fresh snapshot, so the topology catches up. If the log can't be read during a replay, the socket closes with **1011**.
 - **After a restart.** A session that is still live gets a new `LiveSession` and sandbox link from its first socket. The sandbox sends a fresh snapshot, and `seq` carries on from the log.
 - **From the browser.** `Resync`, `TerminalInput` and `TerminalResize` work. Every other `ClientMessage` gets `Error{UNAVAILABLE}` for now. A frame that isn't a `ClientMessage` gets `Error{INVALID_ARGUMENT}`.
-- **Ending.** `DELETE /api/sessions/{id}` stops the sandbox, sends `SessionStatus{ENDED}` with actor `LEARNER`, and closes every socket with **1000**. A socket opened on an ended session gets that status and 1000 straight away.
+- **Ending.** `DELETE /api/sessions/{id}` stops the sandbox, sends `SessionStatus{ENDED}` with actor `LEARNER`, and closes every socket with **1000**. An idle or expired session ends the same way, with its end reason and actor `SYSTEM`. A socket opened on an ended session gets that status and 1000 straight away.
 
 | Close code | When |
 |---|---|
@@ -211,7 +212,7 @@ Postgres via EF Core + Npgsql:
 ```
 users           (id, display_name, email?, created_at)   UNIQUE (email), stored in lower case; name-only accounts have none
 user_logins     (provider, subject, user_id, created_at)   PK (provider, subject); provider is github, google or name
-sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, failure_message?, tokens_used, created_at, started_at?, ended_at?)
+sessions        (id, user_id, sandbox_id?, sandbox_host?, scenario_id?, repo_url?, status, end_reason?, failure_message?, tokens_used, created_at, started_at?, last_input_at?, ended_at?)
                 UNIQUE (user_id) WHERE status IN ('queued', 'starting', 'live', 'reconnecting')
 session_events  (session_id, seq, at, kind, payload bytea)   PK (session_id, seq), append-only, deleted with its session
 scenario_progress (user_id, scenario_id, step_id, status, helper_demonstrated, updated_at)   PK (user_id, scenario_id, step_id)
@@ -229,11 +230,11 @@ api/
 ├── src/
 │   ├── KubernetesLearning.Api/      # Angela and Matea
 │   │   ├── Abstractions/            # IAuthProvider, ISandboxProvisioner
-│   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame, SessionStart, DeliveryOutcome, SandboxLostEventArgs
+│   │   ├── Models/                  # EF entities and their enums, SignInResult, SignInMethods, OAuthClient, Subscription, OutgoingFrame, SessionStart, DeliveryOutcome, SandboxLostEventArgs, SessionLimits
 │   │   ├── Extensions/              # ClaimsPrincipalExtensions, HttpRequestExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
-│   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper
+│   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper, SessionActivity
 │   │   ├── Provisioning/            # RabbitMqProvisioner, WorkQueueClient, FakeProvisioner, SessionBoot
 │   │   ├── Auth/                    # SignInSetup, ExternalSignIn, Accounts, AllowedEmails, AuthCookie, NameOnlyAuthProvider
 │   │   ├── Security/                # SameOriginRule, SignInRateLimit, TrustedProxy
@@ -278,7 +279,8 @@ Env vars only:
 | `Llm__Provider` · `Llm__ApiKey` | LLM provider and key. The key never leaves api. |
 | `Agent__TokenBudget` | Per-session token cap |
 | `Agent__MaxConcurrentTurns` | Global limit on concurrent helper turns |
-| `Session__IdleMinutes` | Idle timeout, about 30 by default |
+| `Session__IdleMinutes` | Minutes without terminal input before a live session ends as idle, a whole number above 0. 30 when it isn't set, and api won't start with anything else. |
+| `Session__MaxLifetime` | How long a session can stay live, as a time such as `03:00:00`. 3 hours when it isn't set, and api won't start with anything else. Keep it below `envmgr`'s `Sandbox__MaxLifetime`, which is only the backstop. |
 
 ## Migrations
 
