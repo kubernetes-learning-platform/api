@@ -122,6 +122,11 @@ public sealed partial class SocketConnection : IDisposable
         }.ToByteArray(), cancellationToken);
 
         var startAfter = subscription.SnapshotSeq is { } snapshotSeq ? snapshotSeq - 1 : 0;
+        if (startAfter > 0)
+        {
+            await SendLoggedAsync(session.Events.Store.ReadTerminalHistoryAsync(session.Id, startAfter, reading), cancellationToken);
+        }
+
         await ReplayAsync(startAfter, subscription.LastSeq, reading, cancellationToken);
         var sent = subscription.LastSeq;
 
@@ -145,12 +150,15 @@ public sealed partial class SocketConnection : IDisposable
         }
     }
 
-    private async Task ReplayAsync(ulong afterSeq, ulong upToSeq, CancellationToken stop, CancellationToken cancellationToken)
+    private Task ReplayAsync(ulong afterSeq, ulong upToSeq, CancellationToken stop, CancellationToken cancellationToken) =>
+        SendLoggedAsync(session.Events.Store.ReadAsync(session.Id, afterSeq, upToSeq, stop), cancellationToken);
+
+    private async Task SendLoggedAsync(IAsyncEnumerable<byte[]> payloads, CancellationToken cancellationToken)
     {
         var failure = await Attempt.RunAsync(
             async () =>
             {
-                await foreach (var payload in session.Events.Store.ReadAsync(session.Id, afterSeq, upToSeq, stop))
+                await foreach (var payload in payloads)
                 {
                     await SendAsync(payload, cancellationToken);
                 }
@@ -217,32 +225,51 @@ public sealed partial class SocketConnection : IDisposable
             frame.SetLength(0);
             if (invalid is null)
             {
-                Handle(message);
+                await HandleAsync(message, cancellationToken);
             }
             else
             {
-                Reply(ErrorCode.InvalidArgument, "The frame isn't a ClientMessage.");
+                Reply(new Error { Code = ErrorCode.InvalidArgument, Message = "The frame isn't a ClientMessage." });
             }
         }
     }
 
-    private void Handle(ClientMessage message)
+    private async Task HandleAsync(ClientMessage message, CancellationToken cancellationToken)
     {
-        if (message.BodyCase == ClientMessage.BodyOneofCase.Resync)
+        switch (message.BodyCase)
         {
-            Enqueue(new OutgoingFrame(0, ReadOnlyMemory<byte>.Empty, message.Resync.AfterSeq));
-            return;
+            case ClientMessage.BodyOneofCase.Resync:
+                Enqueue(new OutgoingFrame(0, ReadOnlyMemory<byte>.Empty, message.Resync.AfterSeq));
+                return;
+            case ClientMessage.BodyOneofCase.TerminalInput:
+                await ForwardAsync(() => session.WriteTerminalAsync(message.TerminalInput.Data, cancellationToken));
+                return;
+            case ClientMessage.BodyOneofCase.TerminalResize:
+                await ForwardAsync(() => session.ResizeTerminalAsync(
+                    message.TerminalResize.Cols, message.TerminalResize.Rows, cancellationToken));
+                return;
+            default:
+                Reply(new Error { Code = ErrorCode.Unavailable, Message = "Not available yet." });
+                return;
         }
-
-        Reply(ErrorCode.Unavailable, "Not available yet.");
     }
 
-    private void Reply(ErrorCode code, string text) =>
+    private async Task ForwardAsync(Func<Task<Error?>> send)
+    {
+        Error? refusal = null;
+        await Attempt.RunAsync<ObjectDisposedException>(async () => refusal = await send());
+        if (refusal is not null)
+        {
+            Reply(refusal);
+        }
+    }
+
+    private void Reply(Error error) =>
         Enqueue(new OutgoingFrame(0, new ServerMessage
         {
             At = Timestamp.FromDateTimeOffset(time.GetUtcNow()),
             Actor = Actor.System,
-            Error = new Error { Code = code, Message = text },
+            Error = error,
         }.ToByteArray()));
 
     private ValueTask SendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
