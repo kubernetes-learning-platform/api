@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox, and sessions end on their own when idle or past their lifetime. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, which has no terminal until sandbox#29; scenarios are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox, and sessions end on their own when idle or past their lifetime. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, terminal included; scenarios are still to come, and there are no tests yet.
 
 ---
 
@@ -167,7 +167,6 @@ The queue names, their settings and the rules for taking a message are in the do
 
 - **Connecting.** api starts without RabbitMQ and tries to connect every 5 seconds until it can, because `RabbitMQ.Client` only recovers a connection that once worked. Then it declares all five queues and consumes `sandbox.results` and both dead-letter queues. After a drop, the client reconnects by itself.
 - **Results aren't lost.** A result that can't be handled because Postgres is down stays unacked and is tried again every 5 seconds. A message that can't be parsed is rejected and dropped, and logged.
-- **For now.** The real sandbox has no terminal until sandbox#29, so the terminal answers `UNAVAILABLE` in Real mode.
 
 `ISandboxProvisioner` hides all of this, so `Sandbox__Mode=Fake` needs no broker.
 
@@ -235,7 +234,7 @@ api/
 │   │   ├── Extensions/              # ClaimsPrincipalExtensions, HttpRequestExtensions
 │   │   ├── Controllers/             # Auth, Sessions, Scenarios, Events
 │   │   ├── Realtime/                # SessionSocketEndpoint, SocketConnection, EventFanout, TopologyCache
-│   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, IdleReaper, SessionActivity
+│   │   ├── Sessions/                # SessionService, SessionRegistry, LiveSession, SessionTerminal, IdleReaper, SessionActivity
 │   │   ├── Provisioning/            # RabbitMqProvisioner, WorkQueueClient, FakeProvisioner, SessionBoot
 │   │   ├── Auth/                    # SignInSetup, ExternalSignIn, Accounts, AllowedEmails, AuthCookie, NameOnlyAuthProvider
 │   │   ├── Security/                # SameOriginRule, SignInRateLimit, TrustedProxy
