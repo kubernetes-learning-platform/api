@@ -1,5 +1,4 @@
 using System.Net.WebSockets;
-using System.Threading.Channels;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using KubernetesLearning.Api.Errors;
@@ -14,9 +13,10 @@ namespace KubernetesLearning.Api.Sessions;
 
 public sealed partial class LiveSession : IAsyncDisposable
 {
+    public const string MainTerminal = "";
+
     public static readonly TimeSpan BootLimit = TimeSpan.FromMinutes(10);
 
-    private const int TerminalChunkCapacity = 256;
     private const string SandboxGone = "Your cluster is gone, so this session can't go on. Start a new session.";
     private const string BootTooLong = "Your cluster didn't start in time. Start a new session.";
 
@@ -29,12 +29,9 @@ public sealed partial class LiveSession : IAsyncDisposable
     private readonly CancellationTokenSource stopping = new();
     private readonly TaskCompletionSource<bool> booted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<string?> lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Dictionary<string, SessionTerminal> terminals;
     private ISandboxSession? sandbox;
     private Task pump = Task.CompletedTask;
-    private ISandboxTerminal? terminal;
-    private Task terminalRelay = Task.CompletedTask;
-    private uint terminalCols;
-    private uint terminalRows;
     private DateTimeOffset? startedAt;
     private SessionPhase phase;
     private uint? queuePosition;
@@ -60,6 +57,7 @@ public sealed partial class LiveSession : IAsyncDisposable
         phase = status.Phase is SessionPhase.Queued or SessionPhase.Starting ? status.Phase : SessionPhase.Live;
         queuePosition = status.HasQueuePosition ? status.QueuePosition : null;
         startingStep = status.StartingStep;
+        terminals = new() { [MainTerminal] = new SessionTerminal(Id, events, logger, stopping.Token) };
         if (phase == SessionPhase.Live)
         {
             booted.TrySetResult(true);
@@ -204,67 +202,13 @@ public sealed partial class LiveSession : IAsyncDisposable
         }
     }
 
-    public async Task<Error?> ResizeTerminalAsync(uint cols, uint rows, CancellationToken cancellationToken)
-    {
-        await lifecycle.WaitAsync(cancellationToken);
-        try
-        {
-            if (TerminalRefusal() is { } refusal)
-            {
-                return refusal;
-            }
+    public Task<Error?> ResizeTerminalAsync(string terminalId, uint cols, uint rows, CancellationToken cancellationToken) =>
+        UseTerminalAsync(
+            terminalId, (terminal, current) => terminal.ResizeAsync(current, cols, rows, cancellationToken), cancellationToken);
 
-            if (terminal is not { ExitCode: null } open)
-            {
-                return await OpenTerminalAsync(cols, rows, cancellationToken);
-            }
-
-            var error = await open.ResizeAsync(cols, rows, cancellationToken);
-            if (error is null)
-            {
-                (terminalCols, terminalRows) = (cols, rows);
-            }
-
-            return error;
-        }
-        finally
-        {
-            lifecycle.Release();
-        }
-    }
-
-    public async Task<Error?> WriteTerminalAsync(ByteString data, CancellationToken cancellationToken)
-    {
-        await lifecycle.WaitAsync(cancellationToken);
-        try
-        {
-            if (TerminalRefusal() is { } refusal)
-            {
-                return refusal;
-            }
-
-            if (terminal is { ExitCode: null } open)
-            {
-                return await open.WriteAsync(data, cancellationToken);
-            }
-
-            if (terminalCols == 0)
-            {
-                return new Error { Code = ErrorCode.NotFound, Message = "The terminal opens with the first TerminalResize." };
-            }
-
-            if (await OpenTerminalAsync(terminalCols, terminalRows, cancellationToken) is { } openError)
-            {
-                return openError;
-            }
-
-            return terminal is { } reopened ? await reopened.WriteAsync(data, cancellationToken) : null;
-        }
-        finally
-        {
-            lifecycle.Release();
-        }
-    }
+    public Task<Error?> WriteTerminalAsync(string terminalId, ByteString data, CancellationToken cancellationToken) =>
+        UseTerminalAsync(
+            terminalId, (terminal, current) => terminal.WriteAsync(current, data, cancellationToken), cancellationToken);
 
     public Task EndAsync(SessionEndReason reason) => FinishAsync(
         new SessionStatus { Phase = SessionPhase.Ended, EndReason = reason },
@@ -352,70 +296,34 @@ public sealed partial class LiveSession : IAsyncDisposable
         current.LinkChanged -= OnLinkChanged;
         await stopping.CancelAsync();
         await pump;
-        await terminalRelay;
-        terminal = null;
+        await Task.WhenAll(terminals.Values.Select(terminal => terminal.StopAsync()));
         await current.DisposeAsync();
         Volatile.Write(ref sandbox, null);
     }
 
-    private Error? TerminalRefusal() => Volatile.Read(ref sandbox) switch
+    private async Task<Error?> UseTerminalAsync(
+        string terminalId, Func<SessionTerminal, ISandboxSession, Task<Error?>> use, CancellationToken cancellationToken)
     {
-        null => Unavailable("The terminal opens when the session is live."),
-        _ when phase != SessionPhase.Live => Unavailable("The terminal opens when the session is live."),
-        { Link: SandboxLink.Reconnecting } => Unavailable("The link to the sandbox is reconnecting."),
-        _ => null,
-    };
-
-    private async Task<Error?> OpenTerminalAsync(uint cols, uint rows, CancellationToken cancellationToken)
-    {
-        if (Volatile.Read(ref sandbox) is not { } current)
-        {
-            return Unavailable("The terminal opens when the session is live.");
-        }
-
-        await terminalRelay;
-        var opened = await current.OpenTerminalAsync(cols, rows, cancellationToken);
-        if (opened.Terminal is not { } started)
-        {
-            return opened.Error;
-        }
-
-        terminal = started;
-        (terminalCols, terminalRows) = (cols, rows);
-        terminalRelay = RelayTerminalAsync(started, stopping.Token);
-        return null;
-    }
-
-    private async Task RelayTerminalAsync(ISandboxTerminal source, CancellationToken cancellationToken)
-    {
-        await Task.Yield();
-        var output = Channel.CreateBounded<ByteString>(new BoundedChannelOptions(TerminalChunkCapacity)
-        {
-            SingleReader = true,
-            SingleWriter = true,
-            FullMode = BoundedChannelFullMode.Wait,
-        });
-        var copying = CopyTerminalOutputAsync(source, output.Writer, cancellationToken);
-        var relaying = Events.RelayTerminalOutputAsync(output.Reader, cancellationToken);
-        if (await Attempt.RunUntilCancelledAsync(() => Task.WhenAll(copying, relaying), cancellationToken) is { } failure)
-        {
-            LogTerminalFailed(logger, Id, failure);
-        }
-    }
-
-    private static async Task CopyTerminalOutputAsync(
-        ISandboxTerminal source, ChannelWriter<ByteString> output, CancellationToken cancellationToken)
-    {
+        await lifecycle.WaitAsync(cancellationToken);
         try
         {
-            await foreach (var chunk in source.Output.WithCancellation(cancellationToken))
+            if (Volatile.Read(ref sandbox) is not { } current || phase != SessionPhase.Live)
             {
-                await output.WriteAsync(chunk, cancellationToken);
+                return Unavailable("The terminal opens when the session is live.");
             }
+
+            if (current.Link == SandboxLink.Reconnecting)
+            {
+                return Unavailable("The link to the sandbox is reconnecting.");
+            }
+
+            return terminals.TryGetValue(terminalId, out var terminal)
+                ? await use(terminal, current)
+                : new Error { Code = ErrorCode.NotFound, Message = "This terminal isn't open." };
         }
         finally
         {
-            output.TryComplete();
+            lifecycle.Release();
         }
     }
 
@@ -592,9 +500,6 @@ public sealed partial class LiveSession : IAsyncDisposable
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The sandbox stream of session {SessionId} failed")]
     private static partial void LogPumpFailed(ILogger logger, Guid sessionId, Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "The terminal output of session {SessionId} failed")]
-    private static partial void LogTerminalFailed(ILogger logger, Guid sessionId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The sandbox address of session {SessionId} can't be dialed")]
     private static partial void LogSandboxRefused(ILogger logger, Guid sessionId, Exception exception);

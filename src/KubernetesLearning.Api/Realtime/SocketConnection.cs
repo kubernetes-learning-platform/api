@@ -247,11 +247,11 @@ public sealed partial class SocketConnection : IDisposable
                 return;
             case ClientMessage.BodyOneofCase.TerminalInput:
                 activity.InputReceived(session.Id);
-                await ForwardAsync(() => session.WriteTerminalAsync(message.TerminalInput.Data, cancellationToken));
+                await ForwardAsync(() => session.WriteTerminalAsync(LiveSession.MainTerminal, message.TerminalInput.Data, cancellationToken));
                 return;
             case ClientMessage.BodyOneofCase.TerminalResize:
                 await ForwardAsync(() => session.ResizeTerminalAsync(
-                    message.TerminalResize.Cols, message.TerminalResize.Rows, cancellationToken));
+                    LiveSession.MainTerminal, message.TerminalResize.Cols, message.TerminalResize.Rows, cancellationToken));
                 return;
             default:
                 Reply(new Error { Code = ErrorCode.Unavailable, Message = "Not available yet." });
