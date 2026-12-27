@@ -6,6 +6,7 @@ using KubernetesLearning.Api.Realtime;
 using KubernetesLearning.Api.Security;
 using KubernetesLearning.Api.Sessions;
 using KubernetesLearning.SandboxClient;
+using KubernetesLearning.Scenarios.Catalog;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,6 +24,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException("ConnectionStrings__Db is not set.");
 }
 
+builder.Services.AddSingleton(ScenarioCatalog.Load(Path.Combine(AppContext.BaseDirectory, "scenarios")));
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.AddProtoJsonControllers();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("db");

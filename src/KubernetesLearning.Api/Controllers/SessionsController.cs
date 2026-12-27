@@ -3,6 +3,7 @@ using KubernetesLearning.Api.Auth;
 using KubernetesLearning.Api.Formatting;
 using KubernetesLearning.Api.Persistence.Entities;
 using KubernetesLearning.Api.Sessions;
+using KubernetesLearning.Scenarios.Catalog;
 using KubernetesLearning.V1;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -13,7 +14,7 @@ namespace KubernetesLearning.Api.Controllers;
 
 [ApiController]
 [Route("api/sessions")]
-public sealed class SessionsController(SessionService sessions) : ControllerBase
+public sealed class SessionsController(SessionService sessions, ScenarioCatalog scenarios) : ControllerBase
 {
     [EndpointSummary("Starts a session, or answers 409 while another one is active and 503 while sandboxes can't be asked for.")]
     [HttpPost]
@@ -21,12 +22,13 @@ public sealed class SessionsController(SessionService sessions) : ControllerBase
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateSessionRequest? request,
         CancellationToken cancellationToken)
     {
-        if (request is { HasScenarioId: true })
+        var scenarioId = request is { HasScenarioId: true } ? request.ScenarioId : null;
+        if (scenarioId is not null && scenarios.Find(scenarioId) is null)
         {
             return ApiErrors.Result(StatusCodes.Status404NotFound, ErrorCode.NotFound, "That scenario doesn't exist.");
         }
 
-        return await sessions.StartAsync(CurrentUserId, cancellationToken) switch
+        return await sessions.StartAsync(CurrentUserId, scenarioId, cancellationToken) switch
         {
             { Session: { } session } => CreatedAtAction(nameof(Get), new { id = session.Id }, ToMessage(session)),
             { Refusal: { Code: ErrorCode.Conflict } refusal } =>

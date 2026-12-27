@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owners:** Angela and Matea, by feature (the Scenarios and Agent libraries and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox, and sessions end on their own when idle or past their lifetime. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, terminal included; scenarios are still to come, and there are no tests yet.
+**Owners:** Angela and Matea, by feature (the Agent library and `scenarios/`: Filip) · **Status:** in progress. Sign-in, sessions with a queue and boot stages, the session socket and the event log work on a fake sandbox, and sessions end on their own when idle or past their lifetime. Real mode asks `envmgr` for sandboxes through RabbitMQ and runs the session on the real sandbox, terminal included. Scenarios are loaded and listed, but a session doesn't run its scenario yet, and there are no tests yet.
 
 ---
 
@@ -47,7 +47,7 @@ Storing each message before sending it is what makes reconnecting and replay wor
 |---|---|---|
 | `AuthController` | `GET /api/auth/methods` · `GET /api/auth/login/{provider}` · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | Sign-in with GitHub or Google on the deployed site, and with a name only in local development ([Sign-in](#sign-in)). The providers' return addresses, `/api/auth/callback/github` and `/api/auth/callback/google`, belong to their handlers, not to the controller. |
 | `SessionsController` | `POST /api/sessions` · `GET /api/sessions` · `GET /api/sessions/{id}` · `DELETE /api/sessions/{id}` | Start, list, inspect and end sessions. A start takes an optional `scenarioId`; without one you get a blank cluster. One active session per user, and one scenario per session. |
-| `ScenariosController` | `GET /api/scenarios` · `GET /api/scenarios/{id}` | The scenario catalog for the home screen, with this account's progress. Goals and hint counts are included. Hint text arrives over the socket, and the `helper` notes and `solution` are never sent. |
+| `ScenariosController` | `GET /api/scenarios` · `GET /api/scenarios/{id}` | The scenario catalog for the home screen, easiest first. Goals and hint counts are included. Every scenario is `NOT_STARTED` until this account's progress is stored (api#46). Hint text arrives over the socket, and the `helper` notes and `solution` are never sent. |
 | `EventsController` | `GET /api/sessions/{id}/events?afterSeq=&limit=` | Event log pages for the timeline and replay, as protobuf `EventBatch`. |
 
 Request and response bodies are Protobuf messages from [`contracts`](https://github.com/kubernetes-learning-platform/contracts) (`rest.proto`), serialized as proto3 JSON by `ProtoJsonInputFormatter` and `ProtoJsonOutputFormatter`. Unknown fields in a request are ignored. A failed request returns `Error` from `common.proto` as its body, whether a controller, model binding, routing or an unhandled exception produced it; controllers build one with `ApiErrors.Result`. Health check: `/healthz`, which also checks the database and returns 503 while Postgres is unreachable.
@@ -92,7 +92,7 @@ In local development, anyone who types a name gets that account.
 
 Every `/api/sessions` route needs a signed-in user and only sees that user's sessions; anyone else's session answers 404.
 
-- `POST /api/sessions` with no body, `{}` or no `scenario_id` starts a blank cluster and returns 201 with `Session`. A `scenario_id` answers 404 for now, because there are no scenarios yet.
+- `POST /api/sessions` with no body, `{}` or no `scenario_id` starts a blank cluster and returns 201 with `Session`. With the `scenario_id` of a scenario in the catalog the session keeps that id, but still gets a blank cluster until the runner is in (api#47). An unknown one returns 404 with `Error{NOT_FOUND}`.
 - A user has at most one active session (`queued`, `starting`, `live` or `reconnecting`), enforced by a partial unique index, so even simultaneous starts get one session. Another start returns 409 with `Error{CONFLICT}`. In Real mode, a start that RabbitMQ doesn't take returns 503 with `Error{UNAVAILABLE}`, retryable, and stores nothing.
 - `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
 - `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
@@ -188,10 +188,10 @@ Replays and the scenarios' recorded fallback sessions come from Postgres, so the
 
 | Area | Classes |
 |---|---|
-| Catalog | `ScenarioCatalog`, `ScenarioDefinition`: load one folder per scenario ([format](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0002-learner-driven-scenarios-and-scale-target.md)) |
-| Runner | `ScenarioRunner`: sends the files to the sandbox, applies steps and faults, runs checks through the harness, handles **Next** and **Reset**, and records progress |
+| Catalog | `ScenarioCatalog`, `ScenarioDefinition`: load and check one folder per scenario when `api` starts ([format](scenarios/README.md)). A mistake stops `api`, with a message that names the file and the field |
+| Runner (later) | `ScenarioRunner`: sends the files to the sandbox, applies steps and faults, runs checks through the harness, handles **Next** and **Reset**, and records progress |
 
-The first scenario lives in `scenarios/`. It moves to a `scenarios` repo once the flow is up and working.
+The scenarios live in `scenarios/`, which the build copies next to `api`, also in the image. They move to a `scenarios` repo once the flow is up and working.
 
 ## Agent library
 
@@ -241,12 +241,13 @@ api/
 │   │   ├── Persistence/             # AppDbContext, EventStore, Migrations/
 │   │   ├── Formatting/              # proto3 JSON formatters, Error bodies
 │   │   └── Errors/                  # Attempt: expected failures as values
-│   ├── KubernetesLearning.Scenarios/ # Filip
-│   │   └── ScenarioCatalog, ScenarioDefinition, ScenarioRunner
+│   ├── KubernetesLearning.Scenarios/ # Angela and Matea
+│   │   ├── Models/  Exceptions/     # ScenarioDefinition, ScenarioStep, ScenarioException
+│   │   └── Catalog/                 # ScenarioCatalog, ScenarioReader, YamlFields, YamlDocuments
 │   └── KubernetesLearning.Agent/    # Filip
 │       ├── Llm/  Tools/  Budget/
 │       └── Prompts/system.md
-├── scenarios/                       # the first scenario (Filip), until the `scenarios` repo exists
+├── scenarios/                       # a folder per scenario (Filip), until the `scenarios` repo exists; README.md has the format
 ├── tests/                           # later: Api.Tests, Scenarios.Tests, Agent.Tests
 ├── KubernetesLearning.Api.slnx
 ├── global.json                      # SDK 10.0
@@ -321,7 +322,7 @@ Signing in with a name needs no setup. To try GitHub and Google locally, put the
 
 ## Ownership
 
-`src/KubernetesLearning.Agent/`, `src/KubernetesLearning.Scenarios/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and merging needs one approval from anyone other than the author.
+`src/KubernetesLearning.Agent/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and Angela's and Matea's too when it changes `src/KubernetesLearning.Scenarios/`, and merging needs one approval from anyone other than the author.
 
 **Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Traefik, and is only reachable over Tailscale, with sign-in through GitHub or Google. Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and then has `infra` deploy it to `hetzner`. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
 

@@ -4,6 +4,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props nuget.config .editorconfig ./
 COPY src/ src/
+COPY scenarios/ scenarios/
 RUN --mount=type=secret,id=github-packages-token,env=GITHUB_PACKAGES_TOKEN \
     dotnet publish src/KubernetesLearning.Api --configuration Release --output /app
 
