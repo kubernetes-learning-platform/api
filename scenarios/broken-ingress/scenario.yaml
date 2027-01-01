@@ -1,0 +1,56 @@
+id: broken-ingress
+title: Fix a broken ingress
+summary: The shop’s site is down, but its pods are running. Find out where the traffic stops.
+level: beginner
+namespaces: [shop]
+images: ["nginx:1.30"]
+steps:
+  - id: restore-the-site
+    goal: >-
+      The shop’s site answers 404 Not Found, although its pods are running.
+      Find out what’s missing and bring the site back.
+    start: manifests/step-1/
+    checks:
+      - title: Service web exists in namespace shop
+        subject: { kind: Ingress, namespace: shop, name: web }
+        resource: { kind: Service, namespace: shop, name: web }
+      - title: The site answers 200
+        subject: { kind: Ingress, namespace: shop, name: web }
+        http: { url: "http://cp/", host: shop.localhost, status: 200 }
+    hints:
+      - >-
+        See what a visitor gets: curl -i -H "Host: shop.localhost" http://cp/
+        An Ingress decides where that request goes.
+      - >-
+        kubectl -n shop describe ingress web names the Service that the Ingress sends traffic to.
+        Does that Service exist?
+      - >-
+        kubectl -n shop expose deployment web --port=80 creates a Service in front of the Deployment’s pods.
+    helper: |
+      The Ingress web sends shop.localhost to port 80 of the Service web, which doesn't exist, so Traefik has no route and answers 404.
+      Show it with kubectl -n shop describe ingress web, then kubectl -n shop get services.
+      The Service has to be called web and listen on port 80. kubectl expose does both.
+    solution: manifests/step-1-solved/
+  - id: reach-the-pods
+    goal: >-
+      The Service is there now, but the site answers 503 Service Unavailable.
+      Find out why no traffic reaches the pods, and fix it.
+    start: manifests/step-2/
+    enter: manifests/step-2/
+    checks:
+      - title: The site answers 200
+        subject: { kind: Ingress, namespace: shop, name: web }
+        http: { url: "http://cp/", host: shop.localhost, status: 200 }
+    hints:
+      - >-
+        A Service only sends traffic to the pods that its selector matches.
+        kubectl -n shop describe service web shows its selector and its endpoints.
+      - >-
+        kubectl -n shop get pods --show-labels shows the labels on the pods. Compare them with the selector.
+      - >-
+        kubectl -n shop set selector service web app=web makes the Service look for the label the pods have.
+    helper: |
+      The Service's selector is app=web-frontend, but the pods are labelled app=web, so the Service has no endpoints and Traefik answers 503.
+      Show both sides with kubectl -n shop describe service web and kubectl -n shop get pods --show-labels.
+      Changing the selector is the fix. Changing the pods' labels works too, through the Deployment's template, but takes longer to explain.
+    solution: manifests/step-2-solved/
