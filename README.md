@@ -173,7 +173,7 @@ The queue names, their settings and the rules for taking a message are in the do
 
 ## Sandbox link
 
-`api` runs in the stack on the course VM, and `envmgr` runs as a systemd service on the same VM ([ADR 0003](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0003-course-vm-hosting.md)). They talk gRPC on the same machine, but `envmgr` is a separate process and can restart, so the link can still drop.
+`api` runs in the stack on `hetzner`, and `envmgr` runs as a systemd service on `oracle` ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). They talk gRPC over Tailscale, and `envmgr` can restart, so the link can drop.
 
 When the `Connect` stream for a session breaks:
 1. The session goes `SessionStatus{reconnecting}`, and the browser shows it.
@@ -326,7 +326,7 @@ Signing in with a name needs no setup. To try GitHub and Google locally, put the
 
 `src/KubernetesLearning.Agent/` and `scenarios/` are Filip's; everything else is shared by Angela and Matea, who split the work by feature. `.github/CODEOWNERS` requests Filip's review on every PR, and Angela's and Matea's too when it changes `src/KubernetesLearning.Scenarios/`, and merging needs one approval from anyone other than the author.
 
-**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on the course VM, behind Traefik, and is only reachable over Tailscale, with sign-in through GitHub or Google. Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and then has `infra` deploy it to `hetzner`. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
+**Ships:** the `api` container image (multi-arch) → GHCR. It runs in the stack on `hetzner`, behind Traefik, on the public site, with sign-in through GitHub or Google ([ADR 0007](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0007-public-app-with-provider-sign-in.md)). Each merge to `main` publishes `ghcr.io/kubernetes-learning-platform/api:<commit SHA>` for linux/amd64 and linux/arm64 (`.github/workflows/images.yml`), never `latest`, and then has `infra` deploy it to `hetzner`. The image is public (Filip, 2026-12-18), so a host pulls it without logging in.
 
 ## Further reading
 
