@@ -97,6 +97,7 @@ Every `/api/sessions` route needs a signed-in user and only sees that user's ses
 - `GET /api/sessions` returns `ListSessionsResponse`, newest first. `GET /api/sessions/{id}` returns one `Session`.
 - `DELETE /api/sessions/{id}` ends the session with end reason `learner` and returns it. Ending an ended session changes nothing.
 - **Sessions end on their own.** `IdleReaper` checks every 30 seconds. A live session with no `TerminalInput` for `Session__IdleMinutes` (30 by default) ends with end reason `idle`, and one live for longer than `Session__MaxLifetime` (3 hours by default) ends with `max_lifetime`. Both clocks start when the session goes live; input counts even when it's refused, such as while reconnecting. The last input is saved as `last_input_at`, so a restart doesn't reset the idle clock. Every end, by the learner or on its own, tears the sandbox down.
+- **Old events are deleted.** `EventCleanup` runs when api starts and every 6 hours after that. It deletes the events of sessions that ended or failed more than `Session__KeepEventsDays` ago; the session itself stays. So a session that should still replay after that, such as a recording for a demo, has to be kept somewhere else first.
 
 `ISandboxProvisioner` gets the sandbox. With `Sandbox__Mode=Fake`, `FakeProvisioner` plays a queue and a boot:
 
@@ -282,6 +283,7 @@ Env vars only:
 | `Agent__MaxConcurrentTurns` | Global limit on concurrent helper turns |
 | `Session__IdleMinutes` | Minutes without terminal input before a live session ends as idle, a whole number above 0. 30 when it isn't set, and api won't start with anything else. |
 | `Session__MaxLifetime` | How long a session can stay live, as a time such as `03:00:00`. 3 hours when it isn't set, and api won't start with anything else. Keep it below `envmgr`'s `Sandbox__MaxLifetime`, which is only the backstop. |
+| `Session__KeepEventsDays` | How many days a finished session's events are kept, a whole number from 1 to 36500. 90 when it isn't set, and api won't start with anything else. |
 
 ## Migrations
 
