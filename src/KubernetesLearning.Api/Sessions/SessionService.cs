@@ -18,12 +18,13 @@ public sealed class SessionService(AppDbContext db, ISandboxProvisioner provisio
         Message = "You already have an active session. End it first.",
     };
 
-    public async Task<SessionStart> StartAsync(Guid userId, CancellationToken cancellationToken)
+    public async Task<SessionStart> StartAsync(Guid userId, string? scenarioId, CancellationToken cancellationToken)
     {
         var session = new Session
         {
             Id = Guid.CreateVersion7(),
             UserId = userId,
+            ScenarioId = scenarioId,
             Status = SessionState.Queued,
             CreatedAt = time.GetUtcNow(),
         };

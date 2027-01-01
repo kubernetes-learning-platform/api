@@ -22,4 +22,8 @@
     <ProjectReference Include="..\KubernetesLearning.Agent\KubernetesLearning.Agent.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\scenarios\**" Exclude="..\..\scenarios\*" LinkBase="scenarios" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
