@@ -10,6 +10,9 @@ namespace KubernetesLearning.Api.Sessions;
 public sealed partial class SessionTerminal(Guid sessionId, EventFanout events, ILogger logger, CancellationToken stopping)
 {
     private const int ChunkCapacity = 256;
+    private const string ShellId = "main";
+
+    private static readonly Target workstation = new() { Workstation = new Workstation() };
 
     private ISandboxTerminal? shell;
     private Task relay = Task.CompletedTask;
@@ -59,7 +62,7 @@ public sealed partial class SessionTerminal(Guid sessionId, EventFanout events, 
         ISandboxSession sandbox, uint newCols, uint newRows, CancellationToken cancellationToken)
     {
         await relay;
-        var opened = await sandbox.OpenTerminalAsync(newCols, newRows, cancellationToken);
+        var opened = await sandbox.OpenTerminalAsync(ShellId, workstation, newCols, newRows, cancellationToken);
         if (opened.Terminal is not { } started)
         {
             return (null, opened.Error);
