@@ -51,6 +51,7 @@ builder.Services.AddSingleton<EventStore>();
 builder.Services.AddSingleton<QueuePositions>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddIdleReaper(builder.Configuration);
+builder.Services.AddEventCleanup(builder.Configuration);
 builder.Services.AddDataProtection().SetApplicationName("kubelab-api").PersistKeysToDbContext<AppDbContext>();
 builder.Services.AddSignIn(builder.Configuration, builder.Environment);
 builder.Services.AddSignInRateLimit();
